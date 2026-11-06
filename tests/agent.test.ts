@@ -1,0 +1,724 @@
+import { describe, expect, it } from "vitest";
+import {
+  type AgentDeps,
+  type ConfirmRequest,
+  maxPlanningTurns,
+  maxScreenshots,
+  runTask,
+} from "../src/lib/engine/agent";
+import type { MatchReply, PlanReply } from "../src/lib/engine/planner";
+import type { PlanInput } from "../src/lib/engine/prompts";
+import type {
+  ActionReport,
+  Fingerprint,
+  PageAction,
+  Plan,
+  Route,
+  RouteMatch,
+  RouteStep,
+  Snapshot,
+} from "../src/lib/types";
+
+const usage = { promptTokens: 1000, completionTokens: 100 };
+
+const shopPage: Snapshot = {
+  url: "https://shop.example/product",
+  title: "Red dress",
+  headings: ["Red dress"],
+  elements: [
+    '[0] textbox "Search"',
+    '[1] radio "M" checked=false group="Size"',
+    '[2] button "Add to cart"',
+    '[3] button "Proceed to checkout"',
+  ],
+  omitted: 0,
+};
+
+type Harness = {
+  deps: AgentDeps;
+  acted: PageAction[][];
+  confirmations: ConfirmRequest[];
+  steps: string[];
+  saved: Route[];
+  recorded: { id: string; succeeded: boolean }[];
+  planCalls: () => number;
+  repairCalls: () => number;
+  planInputs: PlanInput[];
+};
+
+type HarnessOptions = {
+  checkPasses?: boolean[];
+  approve?: boolean;
+  failAction?: string;
+  routes?: Route[];
+  match?: RouteMatch | null;
+  missingTargets?: string[];
+  repairChoice?: number;
+  canLook?: boolean;
+  pointLabel?: string;
+  snapshot?: Snapshot;
+};
+
+const elementNames = ["Search", "M", "Add to cart", "Proceed to checkout"];
+
+function plan(fields: Partial<Plan>): PlanReply {
+  return {
+    kind: "plan",
+    usage,
+    plan: { thought: "", status: "continue", actions: [], ...fields },
+  };
+}
+
+function fingerprintFor(index: number): Fingerprint {
+  return { role: index === 1 ? "radio" : "button", name: elementNames[index] ?? "", tag: "button" };
+}
+
+function harness(replies: PlanReply[], options: HarnessOptions = {}): Harness {
+  const acted: PageAction[][] = [];
+  const confirmations: ConfirmRequest[] = [];
+  const steps: string[] = [];
+  const saved: Route[] = [];
+  const recorded: { id: string; succeeded: boolean }[] = [];
+  const checks = [...(options.checkPasses ?? [true])];
+  let nextStep = 0;
+  let plans = 0;
+  let repairs = 0;
+  const planInputs: PlanInput[] = [];
+
+  const deps: AgentDeps = {
+    domain: "shop.example",
+    snapshot: async () => ({ ok: true, data: options.snapshot ?? shopPage }),
+    plan: async (input) => {
+      plans += 1;
+      planInputs.push({ ...input, history: [...input.history] });
+      return replies.shift() ?? plan({ status: "stuck", summary: "out of replies" });
+    },
+    act: async (actions) => {
+      acted.push(actions);
+
+      const report: ActionReport = {
+        steps: actions.map((action) => ({
+          label: `did ${action.kind === "goto" ? action.url : action.kind}`,
+          ok: action.kind !== options.failAction,
+          via: "debugger",
+          error: action.kind === options.failAction ? "covered by a popup" : undefined,
+          fingerprint: "index" in action ? fingerprintFor(action.index) : undefined,
+        })),
+      };
+
+      return { ok: true, data: report };
+    },
+    check: async () => {
+      const passed = checks.shift() ?? false;
+
+      return { ok: true, data: { passed, detail: passed ? "found" : "not found" } };
+    },
+    confirm: async (request) => {
+      confirmations.push(request);
+      return options.approve ?? false;
+    },
+    routes: async () => options.routes ?? [],
+    match: async (): Promise<MatchReply> => ({
+      kind: "match",
+      match: options.match ?? null,
+      usage,
+    }),
+    repair: async () => {
+      repairs += 1;
+
+      return {
+        kind: "repair",
+        usage,
+        choice: { index: options.repairChoice ?? null, reason: "nothing does the same job" },
+      };
+    },
+    target: async (fingerprint) => {
+      if (options.missingTargets?.includes(fingerprint.name)) {
+        return { ok: false, error: `Couldn't find "${fingerprint.name}"` };
+      }
+
+      const index = elementNames.indexOf(fingerprint.name);
+
+      return {
+        ok: true,
+        data: { index: index === -1 ? 0 : index, label: `button "${fingerprint.name}"` },
+      };
+    },
+    canLook: options.canLook ?? false,
+    screenshot: async () => ({
+      ok: true,
+      data: { dataUrl: "data:image/jpeg;base64,AAAA", width: 800, height: 600 },
+    }),
+    inspect: async () => ({ ok: true, data: { label: options.pointLabel ?? "canvas" } }),
+    saveRoute: async (route) => {
+      saved.push(route);
+    },
+    recordRoute: async (id, succeeded) => {
+      recorded.push({ id, succeeded });
+    },
+    newId: () => "new-route",
+    shouldStop: () => false,
+    progress: {
+      start: (label) => {
+        steps.push(label);
+        nextStep += 1;
+        return String(nextStep);
+      },
+      end: () => undefined,
+    },
+  };
+
+  return {
+    deps,
+    acted,
+    confirmations,
+    steps,
+    saved,
+    recorded,
+    planCalls: () => plans,
+    repairCalls: () => repairs,
+    planInputs,
+  };
+}
+
+const sizeStep: RouteStep = {
+  action: { kind: "click", index: 0 },
+  fingerprint: { role: "radio", name: "{size}", tag: "button" },
+  risk: "safe",
+};
+
+const cartStep: RouteStep = {
+  action: { kind: "click", index: 0 },
+  fingerprint: { role: "button", name: "Add to cart", tag: "button" },
+  risk: "reversible",
+};
+
+const renamedCartStep: RouteStep = {
+  ...cartStep,
+  fingerprint: { role: "button", name: "Add to bag", tag: "button" },
+};
+
+function savedRoute(overrides: Partial<Route> = {}): Route {
+  return {
+    id: "route-1",
+    domain: "shop.example",
+    description: "Add size {size} to my cart",
+    blanks: ["size"],
+    steps: [sizeStep, cartStep],
+    done: { kind: "text_present", text: "Added to cart" },
+    stats: { runs: 1, successes: 1, failStreak: 0 },
+    stale: false,
+    createdAt: 0,
+    version: 1,
+    ...overrides,
+  };
+}
+
+describe("runTask", () => {
+  it("runs a batch, then finishes when the done check passes", async () => {
+    const { deps, acted } = harness([
+      plan({
+        thought: "Pick size M and add to cart.",
+        actions: [
+          { kind: "click", index: 1, risk: "safe" },
+          { kind: "click", index: 2, risk: "reversible" },
+        ],
+      }),
+      plan({ status: "done", check: { kind: "text_present", text: "Added to cart" } }),
+    ]);
+
+    const result = await runTask("Add size M to cart", deps);
+
+    expect(result.outcome).toBe("success");
+    expect(acted).toEqual([
+      [
+        { kind: "click", index: 1 },
+        { kind: "click", index: 2 },
+      ],
+    ]);
+    expect(result.stats).toEqual({
+      aiCalls: 2,
+      promptTokens: 2000,
+      completionTokens: 200,
+      actions: 2,
+      brokenSteps: 0,
+      repairedSteps: 0,
+      screenshots: 0,
+    });
+  });
+
+  it("does not trust a done claim when the page check fails", async () => {
+    const { deps } = harness(
+      [
+        plan({ status: "done", check: { kind: "text_present", text: "Added to cart" } }),
+        plan({ status: "done", check: { kind: "text_present", text: "Cart (1)" } }),
+      ],
+      { checkPasses: [false, true] },
+    );
+
+    const result = await runTask("Add to cart", deps);
+
+    expect(result.outcome).toBe("success");
+    expect(result.stats.aiCalls).toBe(2);
+  });
+
+  it("asks before a consequential step and stops when the user says no", async () => {
+    const { deps, acted, confirmations } = harness([
+      plan({
+        actions: [
+          { kind: "click", index: 2, risk: "reversible" },
+          { kind: "click", index: 3, risk: "safe" },
+        ],
+      }),
+    ]);
+
+    const result = await runTask("Buy the dress", deps);
+
+    expect(result.outcome).toBe("declined");
+    expect(acted).toEqual([[{ kind: "click", index: 2 }]]);
+    expect(confirmations[0]?.description).toBe('clicking button "Proceed to checkout"');
+    expect(confirmations[0]?.reason).toContain("money");
+  });
+
+  it("runs the consequential step only after the user approves", async () => {
+    const { deps, acted } = harness(
+      [
+        plan({ actions: [{ kind: "click", index: 3, risk: "consequential" }] }),
+        plan({ status: "done", check: { kind: "url_matches", pattern: "/checkout" } }),
+      ],
+      { approve: true },
+    );
+
+    const result = await runTask("Go to checkout", deps);
+
+    expect(result.outcome).toBe("success");
+    expect(acted).toEqual([[{ kind: "click", index: 3 }]]);
+  });
+
+  it("rejects actions on elements that are not in the snapshot", async () => {
+    const { deps, acted } = harness([
+      plan({ actions: [{ kind: "click", index: 99 }] }),
+      plan({ status: "stuck", summary: "Can't find it." }),
+    ]);
+
+    const result = await runTask("Click something", deps);
+
+    expect(acted).toEqual([]);
+    expect(result.outcome).toBe("stuck");
+  });
+
+  it("asks the AI again after an invalid reply", async () => {
+    const { deps } = harness([
+      { kind: "invalid", error: "not JSON", usage },
+      plan({ status: "done", check: { kind: "text_present", text: "ok" } }),
+    ]);
+
+    const result = await runTask("Anything", deps);
+
+    expect(result.outcome).toBe("success");
+    expect(result.stats.aiCalls).toBe(2);
+  });
+
+  it("stops at the planning limit instead of looping forever", async () => {
+    const replies = Array.from({ length: 20 }, (_, page) =>
+      plan({ actions: [{ kind: "goto", url: `https://shop.example/page-${page}` }] }),
+    );
+    const { deps } = harness(replies);
+
+    const result = await runTask("Never ending", deps);
+
+    expect(result.outcome).toBe("stuck");
+    expect(result.stats.aiCalls).toBe(maxPlanningTurns);
+  });
+
+  it("says where it stopped and what last worked when it gets stuck", async () => {
+    const { deps } = harness([
+      plan({ actions: [{ kind: "click", index: 2, risk: "reversible" }] }),
+      plan({ status: "stuck", summary: "Size L is sold out." }),
+    ]);
+
+    const result = await runTask("Add size L to my cart", deps);
+
+    expect(result.outcome).toBe("stuck");
+    expect(result.summary).toBe(
+      'Size L is sold out. It stopped on "Red dress". The last step that worked: did click. The page is left as it is, so you can take over from here.',
+    );
+  });
+
+  it("fails cleanly when the AI provider errors", async () => {
+    const { deps } = harness([{ kind: "error", error: "The API key was rejected." }]);
+
+    const result = await runTask("Anything", deps);
+
+    expect(result).toMatchObject({ outcome: "failed", summary: "The API key was rejected." });
+  });
+
+  it("feeds failed actions back to the AI and keeps going", async () => {
+    const { deps } = harness(
+      [
+        plan({ actions: [{ kind: "click", index: 2 }] }),
+        plan({ status: "done", check: { kind: "text_present", text: "ok" } }),
+      ],
+      { failAction: "click" },
+    );
+
+    const result = await runTask("Add to cart", deps);
+
+    expect(result.outcome).toBe("success");
+    expect(result.stats.actions).toBe(1);
+  });
+
+  it("saves a route with templated values after a planned success", async () => {
+    const { deps, saved } = harness([
+      plan({
+        actions: [
+          { kind: "click", index: 1, blank: "size", value: "M", risk: "safe" },
+          { kind: "click", index: 2, risk: "reversible" },
+        ],
+      }),
+      plan({ status: "done", check: { kind: "text_present", text: "Added to cart" } }),
+    ]);
+
+    const result = await runTask("Add size M to my cart", deps);
+
+    expect(result.routeSaved).toBe(true);
+    expect(saved[0]).toMatchObject({
+      id: "new-route",
+      domain: "shop.example",
+      startUrl: "https://shop.example/product",
+      description: "Add size {size} to my cart",
+      blanks: ["size"],
+      done: { kind: "text_present", text: "Added to cart" },
+    });
+    expect(saved[0]?.steps.map((step) => step.fingerprint?.name)).toEqual([
+      "{size}",
+      "Add to cart",
+    ]);
+  });
+});
+
+describe("runTask with saved routes", () => {
+  it("replays a matching route with one AI call and no planning", async () => {
+    const { deps, acted, recorded, planCalls } = harness([], {
+      routes: [savedRoute()],
+      match: { routeId: "route-1", values: { size: "M" } },
+    });
+
+    const result = await runTask("Add size M to my cart", deps);
+
+    expect(result).toMatchObject({ outcome: "success", replayed: true });
+    expect(result.stats.aiCalls).toBe(1);
+    expect(planCalls()).toBe(0);
+    expect(acted).toEqual([[{ kind: "click", index: 1 }], [{ kind: "click", index: 2 }]]);
+    expect(recorded).toEqual([{ id: "route-1", succeeded: true }]);
+  });
+
+  it("falls back to planning when repair finds nothing, keeping the replayed steps", async () => {
+    const { deps, saved, recorded, repairCalls } = harness(
+      [
+        plan({ actions: [{ kind: "click", index: 2, risk: "reversible" }] }),
+        plan({ status: "done", check: { kind: "text_present", text: "Added to cart" } }),
+      ],
+      {
+        routes: [savedRoute()],
+        match: { routeId: "route-1", values: { size: "M" } },
+        missingTargets: ["Add to cart"],
+      },
+    );
+
+    const result = await runTask("Add size M to my cart", deps);
+
+    expect(result).toMatchObject({ outcome: "success", replayed: false, routeSaved: true });
+    expect(recorded).toEqual([{ id: "route-1", succeeded: false }]);
+    expect(repairCalls()).toBe(1);
+    expect(result.stats).toMatchObject({ aiCalls: 4, brokenSteps: 1, repairedSteps: 0 });
+    expect(saved[0]).toMatchObject({ id: "route-1", blanks: ["size"] });
+    expect(saved[0]?.steps.map((step) => step.fingerprint?.name)).toEqual([
+      "{size}",
+      "Add to cart",
+    ]);
+  });
+
+  it("repairs a changed step, saves the fix, and the next replay needs one call", async () => {
+    const route = savedRoute({ steps: [sizeStep, renamedCartStep] });
+    const match = { routeId: "route-1", values: { size: "M" } };
+    const first = harness([], {
+      routes: [route],
+      match,
+      missingTargets: ["Add to bag"],
+      repairChoice: 2,
+    });
+
+    const repairedRun = await runTask("Add size M to my cart", first.deps);
+
+    expect(repairedRun).toMatchObject({ outcome: "success", replayed: true });
+    expect(repairedRun.summary).toContain("repaired 1 step");
+    expect(repairedRun.stats).toMatchObject({ aiCalls: 2, brokenSteps: 1, repairedSteps: 1 });
+    expect(first.planCalls()).toBe(0);
+    expect(first.acted).toEqual([[{ kind: "click", index: 1 }], [{ kind: "click", index: 2 }]]);
+    expect(first.recorded).toEqual([{ id: "route-1", succeeded: true }]);
+    expect(first.saved[0]?.steps.map((step) => step.fingerprint?.name)).toEqual([
+      "{size}",
+      "Add to cart",
+    ]);
+
+    const second = harness([], { routes: first.saved, match, missingTargets: ["Add to bag"] });
+    const nextRun = await runTask("Add size M to my cart", second.deps);
+
+    expect(nextRun).toMatchObject({ outcome: "success", replayed: true });
+    expect(nextRun.stats.aiCalls).toBe(1);
+    expect(second.repairCalls()).toBe(0);
+  });
+
+  it("keeps the blank when it repairs a step that used a value", async () => {
+    const route = savedRoute({
+      steps: [
+        {
+          action: { kind: "click", index: 0 },
+          fingerprint: { role: "radio", name: "Size {size}", tag: "button" },
+          risk: "safe",
+        },
+        cartStep,
+      ],
+    });
+    const { deps, saved } = harness([], {
+      routes: [route],
+      match: { routeId: "route-1", values: { size: "M" } },
+      missingTargets: ["Size M"],
+      repairChoice: 1,
+    });
+
+    const result = await runTask("Add size M to my cart", deps);
+
+    expect(result.outcome).toBe("success");
+    expect(saved[0]?.steps[0]?.fingerprint?.name).toBe("{size}");
+    expect(JSON.stringify(saved[0])).not.toContain('"M"');
+  });
+
+  it("asks before a repaired step that turns out to be consequential", async () => {
+    const route = savedRoute({ steps: [renamedCartStep] });
+    const { deps, acted, confirmations } = harness([], {
+      routes: [route],
+      match: { routeId: "route-1", values: { size: "M" } },
+      missingTargets: ["Add to bag"],
+      repairChoice: 3,
+    });
+
+    const result = await runTask("Add size M to my cart", deps);
+
+    expect(result.outcome).toBe("declined");
+    expect(confirmations[0]?.description).toBe('clicking button "Proceed to checkout"');
+    expect(acted).toEqual([]);
+  });
+
+  it("still asks before a consequential step during replay", async () => {
+    const route = savedRoute({
+      steps: [
+        {
+          action: { kind: "click", index: 0 },
+          fingerprint: { role: "button", name: "Proceed to checkout", tag: "button" },
+          risk: "safe",
+        },
+      ],
+    });
+    const { deps, acted, confirmations } = harness([], {
+      routes: [route],
+      match: { routeId: "route-1", values: { size: "M" } },
+    });
+
+    const result = await runTask("Check out", deps);
+
+    expect(result.outcome).toBe("declined");
+    expect(confirmations).toHaveLength(1);
+    expect(acted).toEqual([]);
+  });
+
+  it("plans normally when no saved route fits", async () => {
+    const { deps, planCalls } = harness(
+      [plan({ status: "done", check: { kind: "text_present", text: "ok" } })],
+      { routes: [savedRoute()], match: null },
+    );
+
+    const result = await runTask("Something else", deps);
+
+    expect(result.outcome).toBe("success");
+    expect(planCalls()).toBe(1);
+    expect(result.stats.aiCalls).toBe(2);
+  });
+});
+
+describe("runTask start page", () => {
+  const match = { routeId: "route-1", values: { size: "M" } };
+
+  it("opens the page the route starts on when the task starts somewhere else", async () => {
+    const route = savedRoute({ startUrl: "https://shop.example/" });
+    const { deps, acted } = harness([], { routes: [route], match });
+
+    const result = await runTask("Add size M to my cart", deps);
+
+    expect(result).toMatchObject({ outcome: "success", replayed: true });
+    expect(result.stats.aiCalls).toBe(1);
+    expect(acted).toEqual([
+      [{ kind: "goto", url: "https://shop.example/" }],
+      [{ kind: "click", index: 1 }],
+      [{ kind: "click", index: 2 }],
+    ]);
+  });
+
+  it("replays in place when the task already starts on that page", async () => {
+    const route = savedRoute({ startUrl: "https://shop.example/product/" });
+    const { deps, acted } = harness([], { routes: [route], match });
+
+    await runTask("Add size M to my cart", deps);
+
+    expect(acted[0]).toEqual([{ kind: "click", index: 1 }]);
+  });
+
+  it("keeps the old route when the fallback learned a route that starts elsewhere", async () => {
+    const { deps, saved } = harness(
+      [
+        plan({ actions: [{ kind: "click", index: 2, risk: "reversible" }] }),
+        plan({ status: "done", check: { kind: "text_present", text: "Added to cart" } }),
+      ],
+      { routes: [savedRoute()], match, missingTargets: ["M"] },
+    );
+
+    const result = await runTask("Add size M to my cart", deps);
+
+    expect(result.routeSaved).toBe(true);
+    expect(saved[0]).toMatchObject({ id: "new-route", startUrl: "https://shop.example/product" });
+  });
+});
+
+describe("runTask safety against loops", () => {
+  it("warns on the second identical batch and stops on the third", async () => {
+    const replies = Array.from({ length: 6 }, () =>
+      plan({ actions: [{ kind: "click", index: 2, risk: "reversible" }] }),
+    );
+    const { deps, acted } = harness(replies);
+
+    const result = await runTask("Add to cart", deps);
+
+    expect(result.outcome).toBe("stuck");
+    expect(result.summary).toContain("repeating the same steps");
+    expect(acted).toHaveLength(3);
+    expect(result.stats.aiCalls).toBe(3);
+  });
+
+  it("tells the AI which replayed steps already happened when replay breaks", async () => {
+    const histories: string[][] = [];
+    const { deps } = harness(
+      [plan({ status: "done", check: { kind: "text_present", text: "Added to cart" } })],
+      {
+        routes: [savedRoute()],
+        match: { routeId: "route-1", values: { size: "M" } },
+        missingTargets: ["Add to cart"],
+      },
+    );
+    const originalPlan = deps.plan;
+
+    deps.plan = async (input) => {
+      histories.push([...input.history]);
+      return originalPlan(input);
+    };
+
+    await runTask("Add size M to my cart", deps);
+
+    expect(histories[0]?.[0]).toContain("These steps already happened: did click");
+    expect(histories[0]?.[0]).toContain("Check the page before redoing");
+  });
+});
+
+describe("runTask tier 3, looking at a screenshot", () => {
+  const seatPage: Snapshot = {
+    url: "https://maps.example/",
+    title: "Seat map",
+    headings: [],
+    elements: ['[0] button "Menu"'],
+    omitted: 0,
+  };
+  const stuck = plan({ status: "stuck", summary: "The seats are a picture." });
+  const clickSeat = plan({ actions: [{ kind: "click_at", x: 300, y: 200, risk: "safe" }] });
+  const done = plan({ status: "done", check: { kind: "text_present", text: "Seat 12A" } });
+
+  it("never sends a screenshot while the AI can work from the snapshot", async () => {
+    const { deps, planInputs } = harness([done], { canLook: true, snapshot: seatPage });
+
+    const result = await runTask("Pick seat 12A", deps);
+
+    expect(result.outcome).toBe("success");
+    expect(planInputs[0]?.screenshot).toBeUndefined();
+    expect(result.stats.screenshots).toBe(0);
+  });
+
+  it("looks at the page once before giving up when the AI is stuck", async () => {
+    const { deps, planInputs } = harness([stuck, clickSeat, done], {
+      canLook: true,
+      snapshot: seatPage,
+    });
+
+    const result = await runTask("Pick seat 12A", deps);
+
+    expect(result.outcome).toBe("success");
+    expect(planInputs[0]?.screenshot).toBeUndefined();
+    expect(planInputs[1]?.screenshot?.width).toBe(800);
+    expect(planInputs[1]?.history.at(-1)).toContain("you were stuck");
+    expect(planInputs[2]?.screenshot).toBeUndefined();
+    expect(result.stats.screenshots).toBe(1);
+  });
+
+  it("never sends a screenshot when no vision model is set", async () => {
+    const { deps, planCalls } = harness([stuck], { snapshot: seatPage });
+
+    const result = await runTask("Pick seat 12A", deps);
+
+    expect(result.outcome).toBe("stuck");
+    expect(planCalls()).toBe(1);
+    expect(result.stats.screenshots).toBe(0);
+  });
+
+  it("stops when it is still stuck after looking", async () => {
+    const { deps, planCalls } = harness([stuck, stuck], { canLook: true, snapshot: seatPage });
+
+    const result = await runTask("Pick seat 12A", deps);
+
+    expect(result.outcome).toBe("stuck");
+    expect(planCalls()).toBe(2);
+  });
+
+  it("checks what is under a position click and asks before a risky one", async () => {
+    const { deps, acted, confirmations } = harness([stuck, clickSeat], {
+      canLook: true,
+      snapshot: seatPage,
+      pointLabel: 'button "Pay now"',
+    });
+
+    const result = await runTask("Pick seat 12A", deps);
+
+    expect(result.outcome).toBe("declined");
+    expect(confirmations[0]?.description).toBe('clicking button "Pay now" at (300, 200)');
+    expect(acted).toEqual([]);
+  });
+
+  it("does not save a route that needed a position click", async () => {
+    const { deps, saved } = harness([stuck, clickSeat, done], {
+      canLook: true,
+      snapshot: seatPage,
+    });
+
+    const result = await runTask("Pick seat 12A", deps);
+
+    expect(result).toMatchObject({ outcome: "success", routeSaved: false });
+    expect(saved).toEqual([]);
+  });
+
+  it("caps screenshots per run", async () => {
+    const replies = [stuck, clickSeat, stuck, clickSeat, stuck, clickSeat, stuck];
+    const { deps } = harness(replies, { canLook: true, snapshot: seatPage });
+
+    const result = await runTask("Pick seat 12A", deps);
+
+    expect(result.outcome).toBe("stuck");
+    expect(result.stats.screenshots).toBe(maxScreenshots);
+  });
+});

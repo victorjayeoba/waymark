@@ -1,0 +1,317 @@
+import type { AgentDeps, RunContext } from "./agent";
+import { classifyRisk, confirmDescription, riskReason } from "./risk";
+import { fillCheck, fillStep, isStartPage, repairedStep } from "../memory/route-builder";
+import type {
+  Check,
+  Fingerprint,
+  PageAction,
+  Result,
+  RiskLevel,
+  Route,
+  RouteStep,
+  TaskStats,
+  Usage,
+} from "../types";
+
+type ReplayOutcome =
+  | { kind: "none" }
+  | { kind: "success"; route: Route; updated: boolean }
+  | { kind: "declined"; description: string }
+  | { kind: "failed"; route: Route; reason: string };
+
+type StepOutcome =
+  { kind: "ok" } | { kind: "declined"; description: string } | { kind: "failed"; reason: string };
+
+type StepTarget = {
+  index: number;
+  line: string;
+  repaired: boolean;
+};
+
+export async function tryReplay(context: RunContext): Promise<ReplayOutcome> {
+  const { deps, task } = context;
+  const routes = await deps.routes().catch(() => []);
+
+  if (routes.length === 0) {
+    return { kind: "none" };
+  }
+
+  const matching = deps.progress.start("Looking for a saved route");
+  const reply = await deps.match(task, routes);
+
+  if (reply.kind === "error" || !reply.match) {
+    deps.progress.end(matching, "done", "No saved route fits, planning instead");
+
+    if (reply.kind === "match") {
+      countUsage(context.stats, reply.usage);
+    }
+
+    return { kind: "none" };
+  }
+
+  countUsage(context.stats, reply.usage);
+
+  const { routeId, values } = reply.match;
+  const route = routes.find((candidate) => candidate.id === routeId);
+
+  if (!route) {
+    deps.progress.end(matching, "done", "No saved route fits, planning instead");
+    return { kind: "none" };
+  }
+
+  deps.progress.end(matching, "done", `Replaying your saved route (${route.steps.length} steps)`);
+  context.replay.values = values;
+
+  const opened = await openStartPage(context, route);
+
+  if (!opened.ok) {
+    return { kind: "failed", route, reason: opened.error };
+  }
+
+  for (const [position, step] of route.steps.entries()) {
+    if (deps.shouldStop()) {
+      return { kind: "failed", route, reason: "stopped" };
+    }
+
+    const outcome = await replayStep(context, step, position);
+
+    if (outcome.kind === "declined") {
+      return outcome;
+    }
+
+    if (outcome.kind === "failed") {
+      return { kind: "failed", route, reason: outcome.reason };
+    }
+  }
+
+  const check = fillCheck(route.done, values);
+
+  if (!check.ok) {
+    return { kind: "failed", route, reason: check.error };
+  }
+
+  const verified = await verify(check.data, deps);
+
+  if (!verified.passed) {
+    return { kind: "failed", route, reason: verified.detail };
+  }
+
+  return { kind: "success", route, updated: await saveRepairs(context, route) };
+}
+
+export async function verify(
+  check: Check,
+  deps: AgentDeps,
+): Promise<{ passed: boolean; detail: string }> {
+  const id = deps.progress.start("Verifying the result on the page");
+  const result = await deps.check(check);
+
+  if (!result.ok) {
+    deps.progress.end(id, "failed", "Couldn't check the page");
+    return { passed: false, detail: result.error };
+  }
+
+  deps.progress.end(id, result.data.passed ? "done" : "failed", result.data.detail);
+
+  return result.data;
+}
+
+export function countUsage(stats: TaskStats, usage: Usage) {
+  stats.aiCalls += 1;
+  stats.promptTokens += usage.promptTokens;
+  stats.completionTokens += usage.completionTokens;
+}
+
+async function openStartPage(context: RunContext, route: Route): Promise<Result<null>> {
+  const { deps, stats } = context;
+  const page = await deps.snapshot();
+
+  if (!page.ok) {
+    return page;
+  }
+
+  if (!route.startUrl || isStartPage(page.data.url, route.startUrl)) {
+    context.startUrl = page.data.url;
+    return { ok: true, data: null };
+  }
+
+  const id = deps.progress.start("Opening the page your saved route starts on");
+  const report = await deps.act([{ kind: "goto", url: route.startUrl }]);
+
+  if (!report.ok || !report.data.steps[0]?.ok) {
+    deps.progress.end(id, "failed");
+    return { ok: false, error: "the page the route starts on didn't open" };
+  }
+
+  deps.progress.end(id, "done");
+  stats.actions += 1;
+  context.startUrl = route.startUrl;
+
+  return { ok: true, data: null };
+}
+
+async function replayStep(
+  context: RunContext,
+  step: RouteStep,
+  position: number,
+): Promise<StepOutcome> {
+  const { deps, stats } = context;
+  const { values } = context.replay;
+  const filled = fillStep(step, values);
+
+  if (!filled.ok) {
+    return { kind: "failed", reason: filled.error };
+  }
+
+  let action = filled.data.action;
+  let target: StepTarget | undefined;
+
+  if ("index" in action) {
+    if (!filled.data.fingerprint) {
+      return { kind: "failed", reason: `step ${position + 1} has no saved element` };
+    }
+
+    const found = await findTarget(context, action, filled.data.fingerprint, position);
+
+    if (!found.ok) {
+      return { kind: "failed", reason: `step ${position + 1}: ${found.error}` };
+    }
+
+    if (deps.shouldStop()) {
+      return { kind: "failed", reason: "stopped" };
+    }
+
+    target = found.data;
+    action = { ...action, index: target.index };
+  }
+
+  const risk = strongestRisk(step.risk, classifyRisk(action, target?.line, undefined));
+
+  if (risk === "consequential") {
+    const description = confirmDescription(action, target?.line);
+    const approved = await deps.confirm({ description, reason: riskReason(target?.line) });
+
+    if (!approved) {
+      return { kind: "declined", description };
+    }
+  }
+
+  const report = await deps.act([action]);
+  const result = report.ok ? report.data.steps[0] : undefined;
+  const id = deps.progress.start(result?.label ?? `Step ${position + 1}`);
+
+  if (!result?.ok) {
+    const reason = report.ok ? (result?.error ?? "the step failed") : report.error;
+
+    deps.progress.end(id, "failed", reason);
+    return { kind: "failed", reason: `step ${position + 1}: ${reason}` };
+  }
+
+  deps.progress.end(id, "done");
+  stats.actions += 1;
+  context.replay.labels.push(result.label);
+
+  if (!target?.repaired) {
+    context.replay.steps.push(step);
+    return { kind: "ok" };
+  }
+
+  stats.repairedSteps += 1;
+
+  const repaired = result.fingerprint ? repairedStep(step, result.fingerprint, values) : null;
+
+  context.replay.steps.push(repaired ? { ...repaired, risk } : step);
+
+  return { kind: "ok" };
+}
+
+async function findTarget(
+  context: RunContext,
+  action: PageAction,
+  fingerprint: Fingerprint,
+  position: number,
+): Promise<Result<StepTarget>> {
+  const target = await context.deps.target(fingerprint);
+
+  if (target.ok) {
+    const { index, label } = target.data;
+
+    return { ok: true, data: { index, line: `[${index}] ${label}`, repaired: false } };
+  }
+
+  return repairTarget(context, action, fingerprint, position, target.error);
+}
+
+async function repairTarget(
+  context: RunContext,
+  action: PageAction,
+  fingerprint: Fingerprint,
+  position: number,
+  missing: string,
+): Promise<Result<StepTarget>> {
+  const { deps, stats } = context;
+  const id = deps.progress.start(`Step ${position + 1} changed, asking the AI to find it`);
+
+  stats.brokenSteps += 1;
+
+  const snapshot = await deps.snapshot();
+
+  if (!snapshot.ok) {
+    deps.progress.end(id, "failed", missing);
+    return { ok: false, error: missing };
+  }
+
+  const reply = await deps.repair({
+    task: context.task,
+    action,
+    fingerprint,
+    snapshot: snapshot.data,
+  });
+
+  if (reply.kind === "error") {
+    deps.progress.end(id, "failed", reply.error);
+    return { ok: false, error: `${missing} The repair call failed: ${reply.error}` };
+  }
+
+  countUsage(stats, reply.usage);
+
+  const { index, reason } = reply.choice;
+  const line = index === null ? undefined : snapshot.data.elements[index];
+
+  if (index === null || line === undefined) {
+    const why = reason || "nothing on the page does the same job";
+
+    deps.progress.end(id, "failed", `Couldn't repair step ${position + 1}: ${why}`);
+    return { ok: false, error: `${missing} The AI found no replacement (${why}).` };
+  }
+
+  deps.progress.end(id, "done", `Step ${position + 1} repaired, now using ${withoutIndex(line)}`);
+
+  return { ok: true, data: { index, line, repaired: true } };
+}
+
+async function saveRepairs(context: RunContext, route: Route): Promise<boolean> {
+  const { steps } = context.replay;
+  const changed = steps.some((step, position) => step !== route.steps[position]);
+
+  if (!changed) {
+    return false;
+  }
+
+  try {
+    await context.deps.saveRoute({ ...route, steps });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function strongestRisk(first: RiskLevel, second: RiskLevel): RiskLevel {
+  const order: RiskLevel[] = ["safe", "reversible", "consequential"];
+
+  return order.indexOf(first) >= order.indexOf(second) ? first : second;
+}
+
+function withoutIndex(line: string): string {
+  return line.replace(/^\[\d+\]\s*/, "");
+}
