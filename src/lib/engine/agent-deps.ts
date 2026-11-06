@@ -31,7 +31,9 @@ export function createAgentDeps(options: AgentDepsOptions): AgentDeps {
     routes: () => (domain === "" ? Promise.resolve([]) : getRoutes(domain)),
     match: (task, routes) => matchRoute(settings, task, routes),
     repair: (input) => repairStep(settings, input),
-    target: (fingerprint) => requestFromPage({ type: "target", fingerprint, tabId }),
+    target: (fingerprint, waitMilliseconds) =>
+      requestFromPage({ type: "target", fingerprint, waitMilliseconds, tabId }),
+    closeControl: (index) => requestFromPage({ type: "close-control", index, tabId }),
     canLook: settings.visionModel.trim() !== "",
     screenshot: () => requestFromPage({ type: "screenshot", tabId }),
     inspect: (point) => requestFromPage({ type: "point", x: point.x, y: point.y, tabId }),

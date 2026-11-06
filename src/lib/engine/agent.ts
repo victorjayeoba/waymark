@@ -52,7 +52,8 @@ export type AgentDeps = {
   routes: () => Promise<Route[]>;
   match: (task: string, routes: Route[]) => Promise<MatchReply>;
   repair: (input: RepairInput) => Promise<RepairReply>;
-  target: (fingerprint: Fingerprint) => Promise<Result<TargetResult>>;
+  target: (fingerprint: Fingerprint, waitMilliseconds?: number) => Promise<Result<TargetResult>>;
+  closeControl: (index: number) => Promise<Result<TargetResult>>;
   canLook: boolean;
   screenshot: () => Promise<Result<Screenshot>>;
   inspect: (point: Point) => Promise<Result<{ label: string }>>;
@@ -100,6 +101,8 @@ export async function runTask(task: string, deps: AgentDeps): Promise<TaskResult
       repairedSteps: 0,
       screenshots: 0,
       questionsAsked: 0,
+      skippedSteps: 0,
+      closedPopups: 0,
     },
     history: [],
     recorded: [],

@@ -1,6 +1,7 @@
 import { browser, defineContentScript } from "#imports";
 import {
   choicesLike,
+  closeControlFor,
   describeElementAt,
   evaluateCheck,
   inspectPoint,
@@ -65,7 +66,7 @@ async function handle(request: ContentRequest): Promise<unknown> {
   }
 
   if (request.type === "target") {
-    return targetFingerprint(request.fingerprint);
+    return targetFingerprint(request.fingerprint, request.waitMilliseconds);
   }
 
   if (request.type === "viewport") {
@@ -78,6 +79,10 @@ async function handle(request: ContentRequest): Promise<unknown> {
 
   if (request.type === "choices") {
     return choicesLike(request.fingerprint);
+  }
+
+  if (request.type === "close-control") {
+    return closeControlFor(request.index);
   }
 
   return await performSynthetic(request.action);

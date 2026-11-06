@@ -48,6 +48,7 @@ type Harness = {
   repairCalls: () => number;
   planInputs: PlanInput[];
   questions: Question[];
+  targetWaits: (number | undefined)[];
 };
 
 type HarnessOptions = {
@@ -63,9 +64,25 @@ type HarnessOptions = {
   snapshot?: Snapshot;
   answers?: Answer[];
   choices?: Choice[];
+  popup?: FakePopup;
+  closeControlNames?: string[];
 };
 
-const elementNames = ["Search", "M", "Add to cart", "Proceed to checkout"];
+type FakePopup = {
+  opensAfterActs: number;
+  names: string[];
+  blocks: string[];
+  closeControl?: { index: number; label: string };
+};
+
+const elementNames = [
+  "Search",
+  "M",
+  "Add to cart",
+  "Proceed to checkout",
+  "Accept all",
+  "No thanks",
+];
 
 function plan(fields: Partial<Plan>): PlanReply {
   return {
@@ -92,6 +109,14 @@ function harness(replies: PlanReply[], options: HarnessOptions = {}): Harness {
   const planInputs: PlanInput[] = [];
   const questions: Question[] = [];
   const answers = [...(options.answers ?? [])];
+  const targetWaits: (number | undefined)[] = [];
+  const { popup } = options;
+  let acts = 0;
+  let popupOpen = false;
+  const closesPopup = (action: PageAction) =>
+    "index" in action &&
+    (popup?.names.includes(elementNames[action.index] ?? "") ||
+      action.index === popup?.closeControl?.index);
 
   const deps: AgentDeps = {
     domain: "shop.example",
@@ -105,14 +130,32 @@ function harness(replies: PlanReply[], options: HarnessOptions = {}): Harness {
       acted.push(actions);
 
       const report: ActionReport = {
-        steps: actions.map((action) => ({
-          label: `did ${action.kind === "goto" ? action.url : action.kind}`,
-          ok: action.kind !== options.failAction,
-          via: "debugger",
-          error: action.kind === options.failAction ? "covered by a popup" : undefined,
-          fingerprint: "index" in action ? fingerprintFor(action.index) : undefined,
-        })),
+        steps: actions.map((action) => {
+          const name = "index" in action ? elementNames[action.index] : undefined;
+          const blocked =
+            popupOpen && name !== undefined && (popup?.blocks.includes(name) ?? false);
+
+          if (popupOpen && closesPopup(action)) {
+            popupOpen = false;
+          }
+
+          return {
+            label: `did ${action.kind === "goto" ? action.url : action.kind}`,
+            ok: !blocked && action.kind !== options.failAction,
+            via: "debugger",
+            error: blocked || action.kind === options.failAction ? "covered by a popup" : undefined,
+            fingerprint: "index" in action ? fingerprintFor(action.index) : undefined,
+            closeControl: options.closeControlNames?.includes(name ?? "") ? true : undefined,
+            blocked: blocked ? true : undefined,
+          };
+        }),
       };
+
+      acts += 1;
+
+      if (popup && acts === popup.opensAfterActs) {
+        popupOpen = true;
+      }
 
       return { ok: true, data: report };
     },
@@ -130,6 +173,10 @@ function harness(replies: PlanReply[], options: HarnessOptions = {}): Harness {
       return answers.shift() ?? { kind: "stop" };
     },
     choices: async () => ({ ok: true, data: options.choices ?? [] }),
+    closeControl: async () =>
+      popup?.closeControl
+        ? { ok: true, data: popup.closeControl }
+        : { ok: false, error: "No close button" },
     routes: async () => options.routes ?? [],
     match: async (): Promise<MatchReply> => ({
       kind: "match",
@@ -145,7 +192,13 @@ function harness(replies: PlanReply[], options: HarnessOptions = {}): Harness {
         choice: { index: options.repairChoice ?? null, reason: "nothing does the same job" },
       };
     },
-    target: async (fingerprint) => {
+    target: async (fingerprint, waitMilliseconds) => {
+      targetWaits.push(waitMilliseconds);
+
+      if (popup?.names.includes(fingerprint.name) && !popupOpen) {
+        return { ok: false, error: `Couldn't find "${fingerprint.name}"` };
+      }
+
       if (options.missingTargets?.includes(fingerprint.name)) {
         return { ok: false, error: `Couldn't find "${fingerprint.name}"` };
       }
@@ -192,6 +245,7 @@ function harness(replies: PlanReply[], options: HarnessOptions = {}): Harness {
     repairCalls: () => repairs,
     planInputs,
     questions,
+    targetWaits,
   };
 }
 
@@ -259,6 +313,8 @@ describe("runTask", () => {
       repairedSteps: 0,
       screenshots: 0,
       questionsAsked: 0,
+      skippedSteps: 0,
+      closedPopups: 0,
     });
   });
 
@@ -886,5 +942,153 @@ describe("runTask asks instead of guessing", () => {
     await runTask("Add this dress to my cart", deps);
 
     expect(planInputs[1]?.history.at(-1)).toContain('the user answered "navy"');
+  });
+});
+
+describe("runTask with popups that come and go", () => {
+  const acceptCookies: RouteStep = {
+    action: { kind: "click", index: 0 },
+    fingerprint: { role: "button", name: "Accept all", tag: "button" },
+    risk: "safe",
+    optional: true,
+  };
+  const match = { routeId: "route-1", values: { size: "M" } };
+  const done = plan({ status: "done", check: { kind: "text_present", text: "Added to cart" } });
+  const popupPage: Snapshot = {
+    ...shopPage,
+    elements: [...shopPage.elements, '[4] button "Accept all"', '[5] button "No thanks"'],
+  };
+
+  it("skips an optional popup step that doesn't show, without a repair call", async () => {
+    const { deps, acted, repairCalls, targetWaits } = harness([], {
+      routes: [savedRoute({ steps: [acceptCookies, sizeStep, cartStep] })],
+      match,
+      missingTargets: ["Accept all"],
+    });
+
+    const result = await runTask("Add size M to my cart", deps);
+
+    expect(result).toMatchObject({ outcome: "success", replayed: true });
+    expect(result.stats).toMatchObject({ aiCalls: 1, skippedSteps: 1 });
+    expect(repairCalls()).toBe(0);
+    expect(targetWaits[0]).toBe(1500);
+    expect(acted).toEqual([[{ kind: "click", index: 1 }], [{ kind: "click", index: 2 }]]);
+  });
+
+  it("clicks an optional popup step when the popup does show", async () => {
+    const { deps, acted } = harness([], {
+      routes: [savedRoute({ steps: [acceptCookies, sizeStep, cartStep] })],
+      match,
+    });
+
+    await runTask("Add size M to my cart", deps);
+
+    expect(acted[0]).toEqual([{ kind: "click", index: 4 }]);
+  });
+
+  it("closes a late popup with the route's known close, at no AI cost", async () => {
+    const { deps, acted } = harness([], {
+      routes: [savedRoute({ steps: [acceptCookies, sizeStep, cartStep] })],
+      match,
+      popup: { opensAfterActs: 1, names: ["Accept all"], blocks: ["Add to cart"] },
+    });
+
+    const result = await runTask("Add size M to my cart", deps);
+
+    expect(result.outcome).toBe("success");
+    expect(result.stats).toMatchObject({ aiCalls: 1, skippedSteps: 1, closedPopups: 1 });
+    expect(acted).toEqual([
+      [{ kind: "click", index: 1 }],
+      [{ kind: "click", index: 2 }],
+      [{ kind: "click", index: 4 }],
+      [{ kind: "click", index: 2 }],
+    ]);
+  });
+
+  it("closes an unknown popup with its own close button, at no AI cost", async () => {
+    const { deps, acted } = harness([], {
+      routes: [savedRoute()],
+      match,
+      popup: {
+        opensAfterActs: 1,
+        names: ["No thanks"],
+        blocks: ["Add to cart"],
+        closeControl: { index: 5, label: 'button "No thanks"' },
+      },
+    });
+
+    const result = await runTask("Add size M to my cart", deps);
+
+    expect(result.outcome).toBe("success");
+    expect(result.stats).toMatchObject({ aiCalls: 1, closedPopups: 1 });
+    expect(acted.at(-2)).toEqual([{ kind: "click", index: 5 }]);
+  });
+
+  it("never clicks a risky button to close a popup, and tries Escape instead", async () => {
+    const { deps, acted } = harness([], {
+      routes: [savedRoute()],
+      match,
+      popup: {
+        opensAfterActs: 1,
+        names: [],
+        blocks: ["Add to cart"],
+        closeControl: { index: 3, label: 'button "Proceed to checkout"' },
+      },
+    });
+
+    const result = await runTask("Add size M to my cart", deps);
+
+    expect(result.replayed).toBe(false);
+    expect(acted.flat()).not.toContainEqual({ kind: "click", index: 3 });
+    expect(acted.flat()).toContainEqual({ kind: "press", key: "Escape" });
+  });
+
+  it("saves popup clicks as optional when the AI or the page says so", async () => {
+    const { deps, saved } = harness(
+      [
+        plan({
+          actions: [
+            { kind: "click", index: 4, optional: true, risk: "safe" },
+            { kind: "click", index: 5, risk: "safe" },
+            { kind: "click", index: 1, blank: "size", value: "M", risk: "safe" },
+            { kind: "click", index: 2, risk: "reversible" },
+          ],
+        }),
+        done,
+      ],
+      { closeControlNames: ["No thanks"], snapshot: popupPage },
+    );
+
+    await runTask("Add size M to my cart", deps);
+
+    expect(saved[0]?.steps.map((step) => step.optional ?? false)).toEqual([
+      true,
+      true,
+      false,
+      false,
+    ]);
+  });
+
+  it("drops popup clicks that come after the last task step", async () => {
+    const { deps, saved } = harness(
+      [
+        plan({
+          actions: [
+            { kind: "click", index: 1, blank: "size", value: "M", risk: "safe" },
+            { kind: "click", index: 2, risk: "reversible" },
+            { kind: "click", index: 5, optional: true, risk: "safe" },
+          ],
+        }),
+        done,
+      ],
+      { snapshot: popupPage },
+    );
+
+    await runTask("Add size M to my cart", deps);
+
+    expect(saved[0]?.steps.map((step) => step.fingerprint?.name)).toEqual([
+      "{size}",
+      "Add to cart",
+    ]);
   });
 });

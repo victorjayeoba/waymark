@@ -14,6 +14,7 @@ export type RecordedStep = {
   action: PlannedAction;
   fingerprint?: Fingerprint;
   risk: RiskLevel;
+  optional?: boolean;
 };
 
 export type BuildRouteInput = {
@@ -33,7 +34,7 @@ type Values = Record<string, string>;
 const blankPattern = /\{([a-z][\w-]*)\}/gi;
 
 export function toPageAction(action: PlannedAction): PageAction {
-  const { risk: _risk, blank: _blank, value: _value, ...pageAction } = action;
+  const { risk: _risk, blank: _blank, value: _value, optional: _optional, ...pageAction } = action;
 
   return pageAction as PageAction;
 }
@@ -58,10 +59,15 @@ export function buildRoute(input: BuildRouteInput): Route | null {
 
     return `text${unnamed}`;
   };
-  const steps = [
+  const allSteps = [
     ...replayed,
     ...input.steps.map((step) => templateStep(step, values, nextUnnamed)),
   ];
+  const steps = allSteps.slice(0, allSteps.findLastIndex((step) => !step.optional) + 1);
+
+  if (steps.length === 0) {
+    return null;
+  }
 
   return {
     id: input.id,

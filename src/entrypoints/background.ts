@@ -41,11 +41,19 @@ async function handlePanelRequest(request: PanelRequest): Promise<Result<unknown
     }
 
     if (request.type === "target") {
-      return await askTab(tabId, { type: "target", fingerprint: request.fingerprint });
+      return await askTab(tabId, {
+        type: "target",
+        fingerprint: request.fingerprint,
+        waitMilliseconds: request.waitMilliseconds,
+      });
     }
 
     if (request.type === "screenshot") {
       return await captureViewport(tabId);
+    }
+
+    if (request.type === "close-control") {
+      return await askTab(tabId, { type: "close-control", index: request.index });
     }
 
     if (request.type === "choices") {

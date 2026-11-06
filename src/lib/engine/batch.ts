@@ -94,7 +94,14 @@ async function perform(
     }
 
     if (step.ok && action) {
-      recorded.push({ action, fingerprint: step.fingerprint, risk: risks[position] ?? "safe" });
+      const optional = action.optional === true || step.closeControl === true;
+
+      recorded.push({
+        action,
+        fingerprint: step.fingerprint,
+        risk: risks[position] ?? "safe",
+        ...(optional ? { optional } : {}),
+      });
     }
   }
 

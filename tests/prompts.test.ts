@@ -287,3 +287,19 @@ describe("asking the user during planning", () => {
     expect(parsePlan(JSON.stringify({ status: "ask", options: [1] })).ok).toBe(false);
   });
 });
+
+describe("optional popup clicks", () => {
+  it("reads the optional flag on a click", () => {
+    const reply = parsePlan(
+      JSON.stringify({
+        status: "continue",
+        actions: [{ do: "click", el: 4, optional: true, risk: "safe" }],
+      }),
+    );
+
+    expect(reply).toMatchObject({
+      ok: true,
+      data: { actions: [{ kind: "click", index: 4, optional: true }] },
+    });
+  });
+});

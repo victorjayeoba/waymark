@@ -1,12 +1,14 @@
 import { fingerprintOf, resolve } from "./fingerprint";
 import { cleanText, collectInteractive, isDisabled, isVisible, labelOf } from "./page";
+import { blockingCloseControl, isCloseControl } from "./popups";
 import type {
   Check,
   CheckResult,
   Choice,
+  DescribedElement,
   Fingerprint,
   KeyName,
-  LocatedElement,
+  LocateResult,
   PageAction,
   PageInfo,
   Point,
@@ -58,14 +60,24 @@ export function elementAt(index: number): Element | null {
   return found;
 }
 
-export function describeElementAt(index: number): Result<Fingerprint> {
+export function describeElementAt(index: number): Result<DescribedElement> {
   const element = elementAt(index);
 
-  return element ? { ok: true, data: fingerprintOf(element) } : missing(index);
+  if (!element) {
+    return missing(index);
+  }
+
+  return {
+    ok: true,
+    data: { fingerprint: fingerprintOf(element), closeControl: isCloseControl(element) },
+  };
 }
 
-export async function targetFingerprint(fingerprint: Fingerprint): Promise<Result<TargetResult>> {
-  const element = await waitFor(() => resolve(fingerprint), targetWaitMilliseconds);
+export async function targetFingerprint(
+  fingerprint: Fingerprint,
+  waitMilliseconds = targetWaitMilliseconds,
+): Promise<Result<TargetResult>> {
+  const element = await waitFor(() => resolve(fingerprint), waitMilliseconds);
 
   if (!element) {
     const name = fingerprint.name ? ` "${fingerprint.name}"` : "";
@@ -106,7 +118,25 @@ export function choicesLike(fingerprint: Fingerprint): Result<Choice[]> {
   return { ok: true, data: choices };
 }
 
-export async function locate(index: number): Promise<Result<LocatedElement>> {
+export function closeControlFor(index: number): Result<TargetResult> {
+  const element = elementAt(index);
+
+  if (!element) {
+    return missing(index);
+  }
+
+  const rect = element.getBoundingClientRect();
+  const hit = deepElementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2);
+  const control = blockingCloseControl(hit, element.ownerDocument);
+
+  if (!control) {
+    return { ok: false, error: "There is no close button Waymark recognises in the way." };
+  }
+
+  return { ok: true, data: { index: remember(control), label: labelOf(control) } };
+}
+
+export async function locate(index: number): Promise<LocateResult> {
   const deadline = Date.now() + actionableWaitMilliseconds;
   let result = await locateOnce(index);
 
@@ -118,7 +148,7 @@ export async function locate(index: number): Promise<Result<LocatedElement>> {
   return result;
 }
 
-async function locateOnce(index: number): Promise<Result<LocatedElement>> {
+async function locateOnce(index: number): Promise<LocateResult> {
   const element = elementAt(index);
 
   if (!element) {
@@ -154,7 +184,7 @@ async function locateOnce(index: number): Promise<Result<LocatedElement>> {
   const hit = deepElementFromPoint(point.x, point.y);
 
   if (!hitsTarget(element, hit)) {
-    return { ok: false, error: `${label} is covered by ${describeBlocker(hit)}.` };
+    return { ok: false, error: `${label} is covered by ${describeBlocker(hit)}.`, blocked: true };
   }
 
   return { ok: true, data: { ...point, label } };

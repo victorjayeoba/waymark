@@ -44,6 +44,7 @@ Rules:
 - Only use element numbers that appear in the current snapshot.
 - Return several actions at once when they all happen on this page. End the batch with any action that loads a new page or changes the page a lot; you will get a fresh snapshot after the batch.
 - Close popups, cookie banners or country pickers only when they block what you need.
+- When a click only closes a popup, cookie banner, newsletter or other overlay, set "optional": true on it, because another visit might not show it. Never set it on a step of the task itself.
 - A popup that appears right after your action is often the confirmation that it worked (for example "Added to cart"). Read it before closing it.
 - Never repeat an action that already succeeded. If "What happened so far" shows a step already done, look for proof on the page (a confirmation, a counter, a cart or results page) and finish with status "done" when the proof is there.
 - Do only what the user asked. Never go past the point they asked for. Never guess passwords, codes or payment details.
@@ -61,6 +62,7 @@ Reply with one JSON object only. While working, use this shape:
   "status": "continue",
   "actions": [
     { "do": "click", "el": 12, "risk": "safe" },
+    { "do": "click", "el": 4, "optional": true, "risk": "safe" },
     { "do": "click", "el": 15, "blank": "size", "value": "M", "risk": "safe" },
     { "do": "type", "el": 3, "text": "red dress", "blank": "item", "risk": "safe" },
     { "do": "select", "el": 7, "option": "M", "blank": "size", "risk": "safe" },
@@ -128,6 +130,7 @@ const actionExtras = {
   risk: z.enum(["safe", "reversible", "consequential"]).optional().catch(undefined),
   blank: z.string().transform(toBlankName).optional().catch(undefined),
   value: z.string().trim().min(1).optional().catch(undefined),
+  optional: z.boolean().optional().catch(undefined),
 };
 
 const elementNumber = z.union(

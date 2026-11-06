@@ -1,8 +1,10 @@
 import type { AgentDeps, RunContext } from "./agent";
 import { askForStepChoices, askForTypedValues } from "./ask";
+import { clearBlocker } from "./popups";
 import { classifyRisk, confirmDescription, riskReason } from "./risk";
 import { fillCheck, fillStep, isStartPage, repairedStep } from "../memory/route-builder";
 import type {
+  ActionReport,
   Check,
   Fingerprint,
   PageAction,
@@ -32,6 +34,9 @@ type StepTarget = {
   line: string;
   repaired: boolean;
 };
+
+const optionalWaitMilliseconds = 1500;
+const maxCloseAttempts = 2;
 
 export async function tryReplay(context: RunContext): Promise<ReplayOutcome> {
   const { deps, task } = context;
@@ -82,7 +87,7 @@ export async function tryReplay(context: RunContext): Promise<ReplayOutcome> {
       return { kind: "stopped" };
     }
 
-    const outcome = await replayStep(context, step, position);
+    const outcome = await replayStep(context, route, step, position);
 
     if (outcome.kind === "declined" || outcome.kind === "stopped") {
       return outcome;
@@ -161,6 +166,7 @@ async function openStartPage(context: RunContext, route: Route): Promise<Result<
 
 async function replayStep(
   context: RunContext,
+  route: Route,
   step: RouteStep,
   position: number,
 ): Promise<StepOutcome> {
@@ -185,7 +191,13 @@ async function replayStep(
       return { kind: "failed", reason: `step ${position + 1} has no saved element` };
     }
 
-    const found = await findTarget(context, action, filled.data.fingerprint, position);
+    const found = step.optional
+      ? await findOptionalTarget(context, filled.data.fingerprint)
+      : await findTarget(context, action, filled.data.fingerprint, position);
+
+    if (!found.ok && step.optional) {
+      return skipStep(context, step, position);
+    }
 
     if (!found.ok) {
       return { kind: "failed", reason: `step ${position + 1}: ${found.error}` };
@@ -210,8 +222,13 @@ async function replayStep(
     }
   }
 
-  const report = await deps.act([action]);
+  const report = await actClearingPopups(context, route, action);
   const result = report.ok ? report.data.steps[0] : undefined;
+
+  if (!result?.ok && step.optional) {
+    return skipStep(context, step, position);
+  }
+
   const id = deps.progress.start(result?.label ?? `Step ${position + 1}`);
 
   if (!result?.ok) {
@@ -237,6 +254,60 @@ async function replayStep(
   context.replay.steps.push(repaired ? { ...repaired, risk } : step);
 
   return { kind: "ok" };
+}
+
+async function findOptionalTarget(
+  context: RunContext,
+  fingerprint: Fingerprint,
+): Promise<Result<StepTarget>> {
+  const target = await context.deps.target(fingerprint, optionalWaitMilliseconds);
+
+  if (!target.ok) {
+    return target;
+  }
+
+  const { index, label } = target.data;
+
+  return { ok: true, data: { index, line: `[${index}] ${label}`, repaired: false } };
+}
+
+function skipStep(context: RunContext, step: RouteStep, position: number): StepOutcome {
+  const id = context.deps.progress.start(
+    `Skipped step ${position + 1}: the popup didn't show this time`,
+  );
+
+  context.deps.progress.end(id, "done");
+  context.stats.skippedSteps += 1;
+  context.replay.steps.push(step);
+
+  return { kind: "ok" };
+}
+
+async function actClearingPopups(
+  context: RunContext,
+  route: Route,
+  action: PageAction,
+): Promise<Result<ActionReport>> {
+  let report = await context.deps.act([action]);
+
+  if (!("index" in action)) {
+    return report;
+  }
+
+  for (let attempt = 0; attempt < maxCloseAttempts && isBlocked(report); attempt += 1) {
+    await clearBlocker(context, route, action.index);
+    report = await context.deps.act([action]);
+
+    if (!isBlocked(report)) {
+      context.stats.closedPopups += 1;
+    }
+  }
+
+  return report;
+}
+
+function isBlocked(report: Result<ActionReport>): boolean {
+  return report.ok && report.data.steps[0]?.blocked === true;
 }
 
 async function findTarget(

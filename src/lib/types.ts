@@ -34,6 +34,7 @@ export type PlannedAction = PageAction & {
   risk?: RiskLevel;
   blank?: string;
   value?: string;
+  optional?: boolean;
 };
 
 export type Check =
@@ -71,6 +72,8 @@ export type TaskStats = {
   repairedSteps: number;
   screenshots: number;
   questionsAsked: number;
+  skippedSteps: number;
+  closedPopups: number;
 };
 
 export type TaskOutcome = "success" | "stuck" | "failed" | "stopped" | "declined";
@@ -87,6 +90,7 @@ export type RouteStep = {
   action: PageAction;
   fingerprint?: Fingerprint;
   risk: RiskLevel;
+  optional?: boolean;
 };
 
 export type RouteStats = {
@@ -131,6 +135,8 @@ export type RunLog = {
   repairedSteps: number;
   screenshots: number;
   questionsAsked: number;
+  skippedSteps: number;
+  closedPopups: number;
 };
 
 export type TargetResult = {
@@ -216,6 +222,12 @@ export type DescribeRequest = {
 export type TargetRequest = {
   type: "target";
   fingerprint: Fingerprint;
+  waitMilliseconds?: number;
+};
+
+export type CloseControlRequest = {
+  type: "close-control";
+  index: number;
 };
 
 export type ViewportRequest = {
@@ -243,7 +255,8 @@ export type ContentRequest =
   | TargetRequest
   | ViewportRequest
   | PointRequest
-  | ChoicesRequest;
+  | ChoicesRequest
+  | CloseControlRequest;
 
 export type TabTarget = {
   tabId?: number;
@@ -269,6 +282,7 @@ export type PanelRequest =
   | (TargetRequest & TabTarget)
   | (PointRequest & TabTarget)
   | (ChoicesRequest & TabTarget)
+  | (CloseControlRequest & TabTarget)
   | RunActionsRequest
   | ReleaseRequest
   | ScreenshotRequest;
@@ -282,6 +296,13 @@ export type LocatedElement = Point & {
   label: string;
 };
 
+export type LocateResult = Result<LocatedElement> | { ok: false; error: string; blocked: true };
+
+export type DescribedElement = {
+  fingerprint: Fingerprint;
+  closeControl: boolean;
+};
+
 export type InputMethod = "debugger" | "synthetic" | "page";
 
 export type ActionStepResult = {
@@ -290,6 +311,8 @@ export type ActionStepResult = {
   via: InputMethod;
   error?: string;
   fingerprint?: Fingerprint;
+  closeControl?: boolean;
+  blocked?: boolean;
 };
 
 export type ActionReport = {
@@ -299,17 +322,18 @@ export type ActionReport = {
 
 export type ContentResponses = {
   snapshot: Snapshot;
-  locate: Result<LocatedElement>;
+  locate: LocateResult;
   select: Result<{ label: string }>;
   scroll: Result<{ label: string }>;
   settle: PageInfo;
   synthetic: Result<{ label: string }>;
   check: CheckResult;
-  describe: Result<Fingerprint>;
+  describe: Result<DescribedElement>;
   target: Result<TargetResult>;
   viewport: Viewport;
   point: Result<{ label: string }>;
   choices: Result<Choice[]>;
+  "close-control": Result<TargetResult>;
 };
 
 export type PanelResponses = {
@@ -321,6 +345,7 @@ export type PanelResponses = {
   screenshot: Result<Screenshot>;
   point: Result<{ label: string }>;
   choices: Result<Choice[]>;
+  "close-control": Result<TargetResult>;
 };
 
 export type FingerprintAttributes = {

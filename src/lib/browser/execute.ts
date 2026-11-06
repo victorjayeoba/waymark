@@ -4,7 +4,7 @@ import { askTab } from "../messages";
 import type {
   ActionReport,
   ActionStepResult,
-  Fingerprint,
+  DescribedElement,
   InputMethod,
   PageAction,
   Result,
@@ -60,10 +60,10 @@ async function runAction(
   useDebugger: boolean,
 ): Promise<ActionStepResult> {
   try {
-    const fingerprint = await describeTarget(tabId, action);
+    const described = await describeTarget(tabId, action);
     const step = await performAction(tabId, action, useDebugger);
 
-    return fingerprint ? { ...step, fingerprint } : step;
+    return described ? { ...step, ...described } : step;
   } catch (error) {
     return {
       label: describeAction(action),
@@ -126,7 +126,13 @@ async function performAction(
   const located = await askTab(tabId, { type: "locate", index: action.index });
 
   if (!located.ok) {
-    return { label: describeAction(action), ok: false, via: "debugger", error: located.error };
+    return {
+      label: describeAction(action),
+      ok: false,
+      via: "debugger",
+      error: located.error,
+      blocked: "blocked" in located,
+    };
   }
 
   await click(tabId, located.data);
@@ -140,7 +146,10 @@ async function performAction(
   return { label: `Typed into ${located.data.label}`, ok: true, via: "debugger" };
 }
 
-async function describeTarget(tabId: number, action: PageAction): Promise<Fingerprint | undefined> {
+async function describeTarget(
+  tabId: number,
+  action: PageAction,
+): Promise<DescribedElement | undefined> {
   if (!("index" in action)) {
     return undefined;
   }

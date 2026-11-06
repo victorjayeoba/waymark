@@ -158,6 +158,8 @@ export function useChat() {
       repairedSteps: result.stats.repairedSteps,
       screenshots: result.stats.screenshots,
       questionsAsked: result.stats.questionsAsked,
+      skippedSteps: result.stats.skippedSteps,
+      closedPopups: result.stats.closedPopups,
     }).catch(() => undefined);
 
     if (!isCurrent(id)) {
