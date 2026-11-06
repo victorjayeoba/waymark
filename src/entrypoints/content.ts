@@ -1,0 +1,79 @@
+import { browser, defineContentScript } from "#imports";
+import {
+  describeElementAt,
+  evaluateCheck,
+  inspectPoint,
+  locate,
+  performSynthetic,
+  rememberElements,
+  scrollPage,
+  selectOption,
+  targetFingerprint,
+  waitForSettle,
+} from "@/lib/dom/act";
+import { isContentRequest } from "@/lib/messages";
+import { buildSnapshot } from "@/lib/dom/page";
+import type { ContentRequest } from "@/lib/types";
+
+export default defineContentScript({
+  matches: ["<all_urls>"],
+  main() {
+    browser.runtime.onMessage.addListener((message: unknown, _sender, sendResponse) => {
+      if (!isContentRequest(message)) {
+        return;
+      }
+
+      void handle(message).then(sendResponse);
+
+      return true;
+    });
+  },
+});
+
+async function handle(request: ContentRequest): Promise<unknown> {
+  if (request.type === "snapshot") {
+    const result = buildSnapshot(document);
+
+    rememberElements(result.elements);
+
+    return result.snapshot;
+  }
+
+  if (request.type === "locate") {
+    return await locate(request.index);
+  }
+
+  if (request.type === "select") {
+    return selectOption(request.index, request.option);
+  }
+
+  if (request.type === "scroll") {
+    return scrollPage(request.direction);
+  }
+
+  if (request.type === "settle") {
+    return await waitForSettle();
+  }
+
+  if (request.type === "check") {
+    return evaluateCheck(request.check);
+  }
+
+  if (request.type === "describe") {
+    return describeElementAt(request.index);
+  }
+
+  if (request.type === "target") {
+    return targetFingerprint(request.fingerprint);
+  }
+
+  if (request.type === "viewport") {
+    return { width: window.innerWidth, height: window.innerHeight };
+  }
+
+  if (request.type === "point") {
+    return inspectPoint(request);
+  }
+
+  return await performSynthetic(request.action);
+}
