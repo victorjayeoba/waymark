@@ -1,0 +1,20 @@
+<h1>Account settings</h1>
+<div role="tablist" aria-label="Sections">
+  <button role="tab" aria-selected="true">Profile</button>
+  <button role="tab" aria-selected="false">Notifications</button>
+</div>
+<form>
+  <label for="email">Email address</label>
+  <input id="email" type="email" value="me@example.com" />
+  <label>
+    Password
+    <input type="password" value="hunter2-secret" />
+  </label>
+  <label><input type="checkbox" checked /> Dark mode</label>
+  <div role="switch" aria-checked="false" aria-label="Promotional emails" tabindex="0"></div>
+  <label for="bio">Bio</label>
+  <textarea id="bio">I like long walks and my secret diary.</textarea>
+  <span id="phone-label">Phone number</span>
+  <input aria-labelledby="phone-label" type="tel" />
+  <input type="submit" value="Save changes" />
+</form>

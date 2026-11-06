@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <title>Demo shop</title>
+    <style>
+      body {
+        font-family: sans-serif;
+        padding: 20px;
+      }
+      [hidden] {
+        display: none;
+      }
+    </style>
+  </head>
+  <body>
+    <header>
+      <h1>Demo shop</h1>
+      <form id="search">
+        <input name="q" aria-label="Search" />
+        <button type="submit">Search</button>
+      </form>
+      <p id="cart">Cart (0)</p>
+    </header>
+    <section id="results" hidden>
+      <h2>Results</h2>
+      <button type="button" data-product="Red dress">Red dress</button>
+      <button type="button" data-product="Blue jeans">Blue jeans</button>
+    </section>
+    <section id="product" hidden>
+      <h2 id="product-name"></h2>
+      <fieldset>
+        <legend>Size</legend>
+        <label><input type="radio" name="size" value="S" /> S</label>
+        <label><input type="radio" name="size" value="M" /> M</label>
+        <label><input type="radio" name="size" value="L" /> L</label>
+      </fieldset>
+      <button type="button" id="add">Add to cart</button>
+      <p id="message"></p>
+      <button type="button" id="checkout" hidden>Proceed to checkout</button>
+    </section>
+    <section id="checkout-page" hidden>
+      <h2>Checkout</h2>
+      <p>Enter your payment details.</p>
+    </section>
+    <script>
+      const show = (id) => {
+        for (const section of ["results", "product", "checkout-page"]) {
+          document.getElementById(section).hidden = section !== id;
+        }
+      };
+      document.getElementById("search").addEventListener("submit", (event) => {
+        event.preventDefault();
+        show("results");
+      });
+      document.querySelectorAll("[data-product]").forEach((button) => {
+        button.addEventListener("click", () => {
+          document.getElementById("product-name").textContent = button.dataset.product;
+          show("product");
+        });
+      });
+      document.getElementById("add").addEventListener("click", () => {
+        const size = document.querySelector("input[name=size]:checked");
+        const message = document.getElementById("message");
+        if (!size) {
+          message.textContent = "Choose a size first.";
+          return;
+        }
+        message.textContent = `Added to cart: ${document.getElementById("product-name").textContent}, size ${size.value}`;
+        document.getElementById("cart").textContent = "Cart (1)";
+        document.getElementById("checkout").hidden = false;
+      });
+      document.getElementById("checkout").addEventListener("click", () => show("checkout-page"));
+    </script>
+  </body>
+</html>

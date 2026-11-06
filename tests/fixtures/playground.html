@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <title>Waymark playground</title>
+    <style>
+      body {
+        font-family: sans-serif;
+        padding: 20px;
+      }
+      #overlay {
+        position: absolute;
+        top: 0;
+        left: 0;
+        width: 260px;
+        height: 60px;
+        background: rgba(0, 0, 0, 0.4);
+      }
+      #covered-area {
+        position: relative;
+      }
+      #far {
+        margin-top: 2000px;
+      }
+    </style>
+  </head>
+  <body>
+    <h1>Playground</h1>
+    <button id="count">Count</button>
+    <label for="name">Name</label>
+    <input id="name" />
+    <label for="size">Size</label>
+    <select id="size">
+      <option>S</option>
+      <option>M</option>
+      <option>L</option>
+    </select>
+    <form id="search">
+      <input name="q" aria-label="Search" />
+    </form>
+    <div id="covered-area">
+      <button id="covered">Covered button</button>
+      <div id="overlay"></div>
+    </div>
+    <button id="far">Far button</button>
+    <pre id="log"></pre>
+    <script>
+      const log = [];
+      const write = (entry) => {
+        log.push(entry);
+        document.getElementById("log").textContent = JSON.stringify(log);
+      };
+      document.getElementById("count").addEventListener("click", (event) => {
+        write({ event: "count", trusted: event.isTrusted });
+      });
+      document.getElementById("far").addEventListener("click", (event) => {
+        write({ event: "far", trusted: event.isTrusted });
+      });
+      document.getElementById("name").addEventListener("input", (event) => {
+        write({ event: "name", value: event.target.value, trusted: event.isTrusted });
+      });
+      document.getElementById("size").addEventListener("change", (event) => {
+        write({ event: "size", value: event.target.value });
+      });
+      document.getElementById("search").addEventListener("submit", (event) => {
+        event.preventDefault();
+        write({ event: "submit", value: new FormData(event.target).get("q") });
+      });
+    </script>
+  </body>
+</html>

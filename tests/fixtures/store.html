@@ -1,0 +1,39 @@
+<header>
+  <nav>
+    <a href="/">Home</a>
+    <a href="/women">Women</a>
+    <a href="https://help.example/returns?session=abc123">Returns</a>
+    <input type="search" placeholder="Search products" />
+    <button aria-label="Wishlist">
+      <svg><title>Heart</title></svg>
+    </button>
+  </nav>
+</header>
+<main>
+  <h1>Linen shirt</h1>
+  <fieldset>
+    <legend>Color</legend>
+    <label><input type="radio" name="color" checked /> Black</label>
+    <label><input type="radio" name="color" /> White</label>
+  </fieldset>
+  <div role="radiogroup" aria-label="Size">
+    <div role="radio" aria-checked="false" tabindex="0">S</div>
+    <div role="radio" aria-checked="true" tabindex="0">M</div>
+    <div role="radio" aria-checked="false" tabindex="0">L</div>
+  </div>
+  <label for="quantity">Quantity</label>
+  <select id="quantity">
+    <option>1</option>
+    <option selected>2</option>
+    <option>3</option>
+  </select>
+  <button type="button">Add to cart</button>
+  <a href="/products/linen-shirt/reviews"><span role="button" tabindex="0">Read reviews</span></a>
+  <button type="button" disabled>Notify me</button>
+  <a href="/promo" style="display: none">Hidden promo</a>
+  <div aria-hidden="true"><button type="button">Decorative</button></div>
+  <dialog hidden><button type="button">Checkout now</button></dialog>
+</main>
+<footer>
+  <a href="/careers" data-offscreen>Careers</a>
+</footer>
