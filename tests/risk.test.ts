@@ -21,6 +21,96 @@ describe("classifyRisk", () => {
     }
   });
 
+  it("flags creating, changing or revoking keys, tokens, secrets and webhooks", () => {
+    for (const line of [
+      '[1] button "Create API Key"',
+      '[1] button "Create new secret key"',
+      '[1] button "Generate new token"',
+      '[1] button "Generate token"',
+      '[1] button "Create personal access token"',
+      '[1] button "Regenerate secret"',
+      '[1] button "Roll key"',
+      '[1] button "Rotate secret"',
+      '[1] button "Add deploy key"',
+      '[1] button "Add SSH key"',
+      '[1] button "Add webhook"',
+      '[1] button "Revoke"',
+      '[1] button "Revoke all tokens"',
+    ]) {
+      expect(classifyRisk(click, line, "safe"), line).toBe("consequential");
+    }
+  });
+
+  it("flags deploying, publishing and rolling back a live site", () => {
+    for (const line of [
+      '[1] button "Deploy"',
+      '[1] menuitem "Redeploy"',
+      '[1] menuitem "Promote to Production"',
+      '[1] button "Publish"',
+      '[1] button "Publish release"',
+      '[1] button "Unpublish"',
+      '[1] button "Instant Rollback"',
+      '[1] button "Rollback"',
+      '[1] button "Roll back"',
+      'button "Redeploy"',
+    ]) {
+      expect(classifyRisk(click, line, "safe"), line).toBe("consequential");
+    }
+  });
+
+  it("flags buttons that create something on the account", () => {
+    for (const line of [
+      '[1] button "Create repository"',
+      '[1] button "Create project"',
+      '[1] link "Create account" href="/signup"',
+      '[1] button "Create"',
+      '[1] button "Create issue"',
+    ]) {
+      expect(classifyRisk(click, line, "safe"), line).toBe("consequential");
+    }
+  });
+
+  it("flags booking, reserving and scheduling", () => {
+    for (const line of [
+      '[1] button "Book now"',
+      '[1] button "Confirm booking"',
+      '[1] button "Book appointment"',
+      '[1] button "Book this slot"',
+      '[1] button "Reserve a table"',
+      '[1] button "Schedule Event"',
+      '[1] button "Confirm your reservation"',
+      '[1] button "Complete booking"',
+      '[1] button "Cancel booking"',
+    ]) {
+      expect(classifyRisk(click, line, "safe"), line).toBe("consequential");
+    }
+  });
+
+  it("keeps navigation to keys, deployments, projects and bookings safe", () => {
+    for (const line of [
+      '[1] link "API keys" href="/keys"',
+      '[1] link "Tokens" href="/settings/tokens"',
+      '[1] link "Personal access tokens" href="/settings/tokens"',
+      '[1] link "Webhooks" href="/settings/hooks"',
+      '[1] link "Deploy keys" href="/settings/keys"',
+      '[1] link "Deploy Hooks" href="/settings/git"',
+      '[1] tab "Deployments" href="/project/deployments"',
+      '[1] link "Docs: how to deploy" href="/docs/deploy"',
+      '[1] link "Published posts" href="/posts"',
+      '[1] link "Rollbacks" href="/rollbacks"',
+      '[1] link "Projects" href="/projects"',
+      '[1] link "Created by you" href="/create"',
+      '[1] link "How to create a project" href="/docs/projects"',
+      '[1] link "Bookings" href="/bookings"',
+      '[1] link "Upcoming bookings" href="/bookings/upcoming"',
+      '[1] link "Scheduled events" href="/events"',
+      '[1] link "Book a demo" href="/demo"',
+      '[1] radio "Public" group="Create a new repository"',
+    ]) {
+      expect(classifyRisk(click, line, "safe"), line).toBe("safe");
+    }
+  });
+
   it("keeps the keyword safety net even when the AI says safe", () => {
     expect(classifyRisk(click, '[4] button "Complete order"', "safe")).toBe("consequential");
   });
@@ -69,6 +159,18 @@ describe("riskReason", () => {
     expect(riskReason('[3] button "Delete repository"')).toContain("delete");
     expect(riskReason('[3] button "Send message"')).toContain("sends");
     expect(riskReason('[3] button "Change password"')).toContain("security");
+    expect(riskReason('[3] button "Create API key"')).toContain("access your account");
+    expect(riskReason('[3] button "Revoke"')).toContain("access your account");
+    expect(riskReason('[3] menuitem "Redeploy"')).toContain("live site");
+    expect(riskReason('[3] button "Publish"')).toContain("live site");
+    expect(riskReason('[3] button "Create repository"')).toContain("creates something");
+    expect(riskReason('[3] button "Confirm booking"')).toContain("booking");
+    expect(riskReason('[3] button "Schedule Event"')).toContain("booking");
+  });
+
+  it("keeps the money reason first for paid steps", () => {
+    expect(riskReason('[3] button "Pay and book now"')).toContain("money");
+    expect(riskReason('[3] button "Checkout"')).toContain("money");
   });
 
   it("falls back to a general reason when only the AI flagged the step", () => {
