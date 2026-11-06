@@ -100,6 +100,36 @@ export function repairedStep(
   return templated ? { ...step, fingerprint: templated } : null;
 }
 
+export function missingBlanks(step: RouteStep, values: Values): string[] {
+  return [...new Set(blanksIn(stepTexts(step)))].filter((blank) => values[blank] === undefined);
+}
+
+export function blanksPickedOnPage(steps: RouteStep[]): Set<string> {
+  const picked = new Set(blanksIn(steps.filter(isChoiceStep).flatMap(stepTexts)));
+  const typed = blanksIn(steps.filter((step) => !isChoiceStep(step)).flatMap(stepTexts));
+
+  for (const blank of typed) {
+    picked.delete(blank);
+  }
+
+  return picked;
+}
+
+export function isChoiceStep(step: RouteStep): boolean {
+  return step.action.kind === "click" || step.action.kind === "select";
+}
+
+export function blankValueIn(template: string, text: string, blank: string): string | null {
+  const pattern = template
+    .split(`{${blank}}`)
+    .map((part) => escapeRegExp(part).replace(/\\\{[a-z][\w-]*\\\}/gi, ".+?"))
+    .join("(.+)");
+  const match = new RegExp(`^${pattern}$`, "iu").exec(text.trim());
+  const value = match?.[1]?.trim();
+
+  return value ? value : null;
+}
+
 export function startPageOf(url: string, values: Values): string | undefined {
   const page = httpUrl(url);
 
@@ -363,7 +393,11 @@ function blanksIn(texts: string[]): string[] {
 }
 
 function valuePattern(value: string, flags = "giu"): RegExp {
-  const escaped = value.trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const escaped = escapeRegExp(value.trim());
 
   return new RegExp(`(?<![\\p{L}\\p{N}])${escaped}(?![\\p{L}\\p{N}])`, flags);
+}
+
+function escapeRegExp(text: string): string {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }

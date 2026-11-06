@@ -44,7 +44,7 @@ export type CheckResult = {
   detail: string;
 };
 
-export type PlanStatus = "continue" | "done" | "stuck";
+export type PlanStatus = "continue" | "done" | "stuck" | "ask";
 
 export type Plan = {
   thought: string;
@@ -52,6 +52,9 @@ export type Plan = {
   actions: PlannedAction[];
   check?: Check;
   summary?: string;
+  question?: string;
+  blank?: string;
+  options?: number[];
 };
 
 export type Usage = {
@@ -67,6 +70,7 @@ export type TaskStats = {
   brokenSteps: number;
   repairedSteps: number;
   screenshots: number;
+  questionsAsked: number;
 };
 
 export type TaskOutcome = "success" | "stuck" | "failed" | "stopped" | "declined";
@@ -126,12 +130,32 @@ export type RunLog = {
   brokenSteps: number;
   repairedSteps: number;
   screenshots: number;
+  questionsAsked: number;
 };
 
 export type TargetResult = {
   index: number;
   label: string;
 };
+
+export type Choice = {
+  index: number;
+  name: string;
+};
+
+export type QuestionOption = {
+  index: number;
+  label: string;
+};
+
+export type Question = {
+  text: string;
+  detail: string;
+  options: QuestionOption[];
+};
+
+export type Answer =
+  { kind: "option"; option: QuestionOption } | { kind: "text"; text: string } | { kind: "stop" };
 
 export type Snapshot = PageInfo & {
   headings: string[];
@@ -202,6 +226,11 @@ export type PointRequest = Point & {
   type: "point";
 };
 
+export type ChoicesRequest = {
+  type: "choices";
+  fingerprint: Fingerprint;
+};
+
 export type ContentRequest =
   | SnapshotRequest
   | LocateRequest
@@ -213,7 +242,8 @@ export type ContentRequest =
   | DescribeRequest
   | TargetRequest
   | ViewportRequest
-  | PointRequest;
+  | PointRequest
+  | ChoicesRequest;
 
 export type TabTarget = {
   tabId?: number;
@@ -238,6 +268,7 @@ export type PanelRequest =
   | (CheckRequest & TabTarget)
   | (TargetRequest & TabTarget)
   | (PointRequest & TabTarget)
+  | (ChoicesRequest & TabTarget)
   | RunActionsRequest
   | ReleaseRequest
   | ScreenshotRequest;
@@ -278,6 +309,7 @@ export type ContentResponses = {
   target: Result<TargetResult>;
   viewport: Viewport;
   point: Result<{ label: string }>;
+  choices: Result<Choice[]>;
 };
 
 export type PanelResponses = {
@@ -288,6 +320,7 @@ export type PanelResponses = {
   release: Result<null>;
   screenshot: Result<Screenshot>;
   point: Result<{ label: string }>;
+  choices: Result<Choice[]>;
 };
 
 export type FingerprintAttributes = {

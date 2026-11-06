@@ -1,5 +1,6 @@
 import { browser, defineContentScript } from "#imports";
 import {
+  choicesLike,
   describeElementAt,
   evaluateCheck,
   inspectPoint,
@@ -73,6 +74,10 @@ async function handle(request: ContentRequest): Promise<unknown> {
 
   if (request.type === "point") {
     return inspectPoint(request);
+  }
+
+  if (request.type === "choices") {
+    return choicesLike(request.fingerprint);
   }
 
   return await performSynthetic(request.action);

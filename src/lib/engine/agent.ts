@@ -1,18 +1,22 @@
 import type { MatchReply, PlanReply, RepairReply } from "./planner";
 import type { PlanInput, RepairInput } from "./prompts";
 import { countUsage, tryReplay, verify } from "./replay";
-import { classifyRisk, confirmDescription, riskReason } from "./risk";
-import { buildRoute, type RecordedStep, toPageAction } from "../memory/route-builder";
+import { answerPlanQuestion } from "./ask";
+import { repeatCount, runBatch } from "./batch";
+import { confirmDescription } from "./risk";
+import { buildRoute, type RecordedStep } from "../memory/route-builder";
 import type {
   ActionReport,
+  Answer,
   Check,
   CheckResult,
+  Choice,
   Fingerprint,
   PageAction,
   PlannedAction,
   Point,
+  Question,
   Result,
-  RiskLevel,
   Route,
   RouteStep,
   Screenshot,
@@ -41,6 +45,8 @@ export type AgentDeps = {
   act: (actions: PageAction[]) => Promise<Result<ActionReport>>;
   check: (check: Check) => Promise<Result<CheckResult>>;
   confirm: (request: ConfirmRequest) => Promise<boolean>;
+  ask: (question: Question) => Promise<Answer>;
+  choices: (fingerprint: Fingerprint) => Promise<Result<Choice[]>>;
   shouldStop: () => boolean;
   progress: Progress;
   routes: () => Promise<Route[]>;
@@ -76,8 +82,6 @@ type ReplayProgress = {
   values: Record<string, string>;
 };
 
-type BatchOutcome = { kind: "ok" } | { kind: "failed" } | { kind: "declined"; description: string };
-
 export const maxPlanningTurns = 12;
 export const maxActions = 40;
 export const maxRepeats = 3;
@@ -95,6 +99,7 @@ export async function runTask(task: string, deps: AgentDeps): Promise<TaskResult
       brokenSteps: 0,
       repairedSteps: 0,
       screenshots: 0,
+      questionsAsked: 0,
     },
     history: [],
     recorded: [],
@@ -128,6 +133,10 @@ export async function runTask(task: string, deps: AgentDeps): Promise<TaskResult
 
   if (replay.kind === "declined") {
     return finish("declined", declinedSummary(replay.description));
+  }
+
+  if (replay.kind === "stopped") {
+    return finish("stopped", "Stopped by you.");
   }
 
   const brokenRoute = replay.kind === "failed" ? replay.route : undefined;
@@ -198,6 +207,22 @@ export async function runTask(task: string, deps: AgentDeps): Promise<TaskResult
     if (plan.status === "stuck") {
       deps.progress.end(thinking, "failed", "The AI couldn't find a way forward");
       return finish("stuck", plan.summary ?? "Waymark couldn't finish this task.");
+    }
+
+    if (plan.status === "ask") {
+      deps.progress.end(thinking, "done", plan.thought || "Waymark needs your choice");
+
+      const asked = await answerPlanQuestion(context, plan, snapshot.data, turn);
+
+      if (asked.kind === "stopped") {
+        return finish("stopped", "Stopped by you.");
+      }
+
+      if (asked.kind === "declined") {
+        return finish("declined", declinedSummary(asked.description));
+      }
+
+      continue;
     }
 
     if (plan.status === "done") {
@@ -297,90 +322,6 @@ async function saveLearnedRoute(
   }
 }
 
-async function runBatch(
-  actions: PlannedAction[],
-  snapshot: Snapshot,
-  context: RunContext,
-): Promise<BatchOutcome> {
-  let pending: PlannedAction[] = [];
-  let pendingRisks: RiskLevel[] = [];
-  let lastTypedLine: string | undefined;
-  const flush = async () => {
-    const ok = pending.length === 0 || (await perform(pending, pendingRisks, context));
-
-    pending = [];
-    pendingRisks = [];
-    return ok;
-  };
-
-  for (const action of actions) {
-    const targetLine = await targetLineOf(action, snapshot, lastTypedLine, context.deps);
-    const risk = classifyRisk(action, targetLine, action.risk);
-
-    if (action.kind === "type") {
-      lastTypedLine = targetLine;
-    }
-
-    if (risk !== "consequential") {
-      pending.push(action);
-      pendingRisks.push(risk);
-      continue;
-    }
-
-    if (!(await flush())) {
-      return { kind: "failed" };
-    }
-
-    const description = confirmDescription(action, targetLine);
-    const approved = await context.deps.confirm({ description, reason: riskReason(targetLine) });
-
-    if (!approved) {
-      return { kind: "declined", description };
-    }
-
-    if (!(await perform([action], [risk], context))) {
-      return { kind: "failed" };
-    }
-  }
-
-  return (await flush()) ? { kind: "ok" } : { kind: "failed" };
-}
-
-async function perform(
-  actions: PlannedAction[],
-  risks: RiskLevel[],
-  context: RunContext,
-): Promise<boolean> {
-  const { deps, history, stats, recorded } = context;
-  const report = await deps.act(actions.map(toPageAction));
-
-  if (!report.ok) {
-    history.push(`  Actions failed: ${report.error}`);
-    return false;
-  }
-
-  for (const [position, step] of report.data.steps.entries()) {
-    const id = deps.progress.start(step.label);
-    const action = actions[position];
-
-    deps.progress.end(id, step.ok ? "done" : "failed");
-    history.push(step.ok ? `  ✓ ${step.label}` : `  ✗ ${step.label}: ${step.error ?? "failed"}`);
-
-    if (step.ok) {
-      context.turnSteps.push(step.label);
-      context.lastStep = step.label;
-    }
-
-    if (step.ok && action) {
-      recorded.push({ action, fingerprint: step.fingerprint, risk: risks[position] ?? "safe" });
-    }
-  }
-
-  stats.actions += report.data.steps.length;
-
-  return report.data.steps.every((step) => step.ok);
-}
-
 async function lookIfNeeded(context: RunContext): Promise<Screenshot | undefined> {
   const { deps, stats } = context;
   const wanted = context.lookNext;
@@ -409,25 +350,6 @@ function canLook(context: RunContext): boolean {
   return context.deps.canLook && context.stats.screenshots < maxScreenshots;
 }
 
-async function targetLineOf(
-  action: PlannedAction,
-  snapshot: Snapshot,
-  lastTypedLine: string | undefined,
-  deps: AgentDeps,
-): Promise<string | undefined> {
-  if ("index" in action) {
-    return snapshot.elements[action.index];
-  }
-
-  if (action.kind !== "click_at") {
-    return lastTypedLine;
-  }
-
-  const point = await deps.inspect(action);
-
-  return point.ok ? point.data.label : undefined;
-}
-
 function replacesRoute(
   route: Route,
   brokenRoute: Route | undefined,
@@ -438,20 +360,6 @@ function replacesRoute(
   }
 
   return context.replay.steps.length > 0 || brokenRoute.startUrl === route.startUrl;
-}
-
-function repeatCount(context: RunContext): number {
-  const signature = context.turnSteps.join(" | ");
-
-  if (signature === "") {
-    return 0;
-  }
-
-  const count = (context.repeats.get(signature) ?? 0) + 1;
-
-  context.repeats.set(signature, count);
-
-  return count;
 }
 
 function replayFailureNote(completed: string[], reason: string): string {

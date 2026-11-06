@@ -411,6 +411,38 @@ button:disabled {
   margin-right: 0;
 }
 
+.question-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.question-option {
+  min-width: 44px;
+  padding: 8px 14px;
+  border: 1px solid var(--line-strong);
+  border-radius: 10px;
+  background: var(--wm-graphite);
+  color: var(--wm-paper);
+  font-weight: 600;
+}
+
+.question-option:hover {
+  border-color: var(--wm-orange);
+}
+
+.question-form {
+  display: flex;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.question-input {
+  flex: 1;
+  min-width: 0;
+}
+
 .composer-area {
   display: flex;
   flex-direction: column;

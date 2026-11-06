@@ -122,13 +122,19 @@ describe("parseMatch", () => {
     });
   });
 
-  it("returns no match for unknown routes, null ids or missing values", () => {
+  it("returns no match for unknown routes or null ids", () => {
     expect(parseMatch('{"routeId":"other","values":{}}', routes)).toEqual({ ok: true, data: null });
     expect(parseMatch('{"routeId":null,"values":{}}', routes)).toEqual({ ok: true, data: null });
+  });
+
+  it("keeps the match when values are missing, so Waymark can ask for them", () => {
     expect(parseMatch('{"routeId":"r1","values":{"size":"L"}}', routes)).toEqual({
       ok: true,
-      data: null,
+      data: { routeId: "r1", values: { size: "L" } },
     });
+    expect(
+      parseMatch('{"routeId":"r1","values":{"size":" ","item":"jeans","color":"red"}}', routes),
+    ).toEqual({ ok: true, data: { routeId: "r1", values: { item: "jeans" } } });
   });
 
   it("matches a route without blanks even when the AI leaves out values", () => {
@@ -256,5 +262,28 @@ describe("position clicks from a screenshot", () => {
       { type: "text", text: expect.stringContaining("Task: Pick seat 12A") },
       { type: "image_url", image_url: { url: "data:image/jpeg;base64,AAAA" } },
     ]);
+  });
+});
+
+describe("asking the user during planning", () => {
+  it("parses an ask reply with its question, blank and options", () => {
+    const reply = parsePlan(
+      JSON.stringify({
+        thought: "The page needs a size.",
+        status: "ask",
+        question: "Which size?",
+        blank: "Size",
+        options: [31, "[32]"],
+      }),
+    );
+
+    expect(reply).toMatchObject({
+      ok: true,
+      data: { status: "ask", question: "Which size?", blank: "size", options: [31, 32] },
+    });
+  });
+
+  it("rejects an ask reply without a question", () => {
+    expect(parsePlan(JSON.stringify({ status: "ask", options: [1] })).ok).toBe(false);
   });
 });

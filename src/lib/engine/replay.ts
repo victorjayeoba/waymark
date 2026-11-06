@@ -1,4 +1,5 @@
 import type { AgentDeps, RunContext } from "./agent";
+import { askForStepChoices, askForTypedValues } from "./ask";
 import { classifyRisk, confirmDescription, riskReason } from "./risk";
 import { fillCheck, fillStep, isStartPage, repairedStep } from "../memory/route-builder";
 import type {
@@ -17,10 +18,14 @@ type ReplayOutcome =
   | { kind: "none" }
   | { kind: "success"; route: Route; updated: boolean }
   | { kind: "declined"; description: string }
+  | { kind: "stopped" }
   | { kind: "failed"; route: Route; reason: string };
 
 type StepOutcome =
-  { kind: "ok" } | { kind: "declined"; description: string } | { kind: "failed"; reason: string };
+  | { kind: "ok" }
+  | { kind: "declined"; description: string }
+  | { kind: "stopped" }
+  | { kind: "failed"; reason: string };
 
 type StepTarget = {
   index: number;
@@ -62,6 +67,10 @@ export async function tryReplay(context: RunContext): Promise<ReplayOutcome> {
   deps.progress.end(matching, "done", `Replaying your saved route (${route.steps.length} steps)`);
   context.replay.values = values;
 
+  if (!(await askForTypedValues(context, route))) {
+    return { kind: "stopped" };
+  }
+
   const opened = await openStartPage(context, route);
 
   if (!opened.ok) {
@@ -70,12 +79,12 @@ export async function tryReplay(context: RunContext): Promise<ReplayOutcome> {
 
   for (const [position, step] of route.steps.entries()) {
     if (deps.shouldStop()) {
-      return { kind: "failed", route, reason: "stopped" };
+      return { kind: "stopped" };
     }
 
     const outcome = await replayStep(context, step, position);
 
-    if (outcome.kind === "declined") {
+    if (outcome.kind === "declined" || outcome.kind === "stopped") {
       return outcome;
     }
 
@@ -157,6 +166,11 @@ async function replayStep(
 ): Promise<StepOutcome> {
   const { deps, stats } = context;
   const { values } = context.replay;
+
+  if (!(await askForStepChoices(context, step))) {
+    return { kind: "stopped" };
+  }
+
   const filled = fillStep(step, values);
 
   if (!filled.ok) {
@@ -178,7 +192,7 @@ async function replayStep(
     }
 
     if (deps.shouldStop()) {
-      return { kind: "failed", reason: "stopped" };
+      return { kind: "stopped" };
     }
 
     target = found.data;

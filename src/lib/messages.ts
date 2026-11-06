@@ -14,6 +14,7 @@ const contentRequestTypes = new Set([
   "target",
   "viewport",
   "point",
+  "choices",
 ]);
 const panelRequestTypes = new Set([
   "snapshot",
@@ -23,6 +24,7 @@ const panelRequestTypes = new Set([
   "release",
   "screenshot",
   "point",
+  "choices",
 ]);
 
 export function isContentRequest(value: unknown): value is ContentRequest {

@@ -6,7 +6,16 @@ import { requestFromPage } from "@/lib/messages";
 import { formatSnapshot } from "@/lib/dom/page";
 import { domainOf, saveRun } from "@/lib/memory/routes";
 import { loadSettings } from "@/lib/ai/settings";
-import type { ActionReport, PageAction, Result, Run, RunStep, TaskResult } from "@/lib/types";
+import type {
+  ActionReport,
+  Answer,
+  PageAction,
+  Question,
+  Result,
+  Run,
+  RunStep,
+  TaskResult,
+} from "@/lib/types";
 import { createAgentDeps, releaseTab } from "@/lib/engine/agent-deps";
 
 export type ChatState = ReturnType<typeof useChat>;
@@ -14,6 +23,11 @@ export type ChatState = ReturnType<typeof useChat>;
 export type PendingConfirm = {
   request: ConfirmRequest;
   answer: (approved: boolean) => void;
+};
+
+export type PendingQuestion = {
+  question: Question;
+  answer: (answer: Answer) => void;
 };
 
 type OutcomeStep = {
@@ -31,8 +45,10 @@ type RunOutcome = {
 export function useChat() {
   const [runs, setRuns] = useState<Run[]>([]);
   const [pendingConfirm, setPendingConfirm] = useState<PendingConfirm | null>(null);
+  const [pendingQuestion, setPendingQuestion] = useState<PendingQuestion | null>(null);
   const activeRunId = useRef<string | null>(null);
   const confirmRef = useRef<PendingConfirm | null>(null);
+  const questionRef = useRef<PendingQuestion | null>(null);
   const isRunning = runs.some((run) => run.status === "running");
 
   function updateRun(id: string, change: (run: Run) => Run) {
@@ -115,6 +131,7 @@ export function useChat() {
       settings,
       progress,
       confirm: (request) => askToConfirm(request),
+      ask: (question) => askQuestion(question),
       shouldStop: () => !isCurrent(id),
     });
 
@@ -140,6 +157,7 @@ export function useChat() {
       brokenSteps: result.stats.brokenSteps,
       repairedSteps: result.stats.repairedSteps,
       screenshots: result.stats.screenshots,
+      questionsAsked: result.stats.questionsAsked,
     }).catch(() => undefined);
 
     if (!isCurrent(id)) {
@@ -166,6 +184,22 @@ export function useChat() {
     });
   }
 
+  function askQuestion(question: Question): Promise<Answer> {
+    return new Promise((resolve) => {
+      const pending: PendingQuestion = {
+        question,
+        answer: (answer) => {
+          questionRef.current = null;
+          setPendingQuestion(null);
+          resolve(answer);
+        },
+      };
+
+      questionRef.current = pending;
+      setPendingQuestion(pending);
+    });
+  }
+
   async function start(text: string) {
     const actions = parseCommands(text);
 
@@ -184,6 +218,7 @@ export function useChat() {
     const id = activeRunId.current;
 
     confirmRef.current?.answer(false);
+    questionRef.current?.answer({ kind: "stop" });
 
     if (!id) {
       return;
@@ -198,7 +233,7 @@ export function useChat() {
     setRuns([]);
   }
 
-  return { runs, isRunning, pendingConfirm, start, readPage, stop, reset };
+  return { runs, isRunning, pendingConfirm, pendingQuestion, start, readPage, stop, reset };
 }
 
 function finishAgentRun(run: Run, result: TaskResult): Run {

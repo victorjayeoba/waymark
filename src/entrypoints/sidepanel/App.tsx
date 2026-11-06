@@ -3,6 +3,7 @@ import { Composer } from "@/components/chat/Composer";
 import { ConfirmDialog } from "@/components/chat/ConfirmDialog";
 import { Header } from "@/components/Header";
 import { MessageList } from "@/components/chat/MessageList";
+import { QuestionCard } from "@/components/chat/QuestionCard";
 import { Settings } from "@/components/settings/Settings";
 import { useChat } from "@/hooks/useChat";
 
@@ -40,6 +41,7 @@ export function App() {
         <main className="chat">
           <MessageList runs={chat.runs} onPickSuggestion={setDraft} />
           {chat.pendingConfirm ? <ConfirmDialog pending={chat.pendingConfirm} /> : null}
+          {chat.pendingQuestion ? <QuestionCard pending={chat.pendingQuestion} /> : null}
           <Composer
             value={draft}
             running={chat.isRunning}

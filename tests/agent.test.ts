@@ -10,9 +10,12 @@ import type { MatchReply, PlanReply } from "../src/lib/engine/planner";
 import type { PlanInput } from "../src/lib/engine/prompts";
 import type {
   ActionReport,
+  Answer,
+  Choice,
   Fingerprint,
   PageAction,
   Plan,
+  Question,
   Route,
   RouteMatch,
   RouteStep,
@@ -44,6 +47,7 @@ type Harness = {
   planCalls: () => number;
   repairCalls: () => number;
   planInputs: PlanInput[];
+  questions: Question[];
 };
 
 type HarnessOptions = {
@@ -57,6 +61,8 @@ type HarnessOptions = {
   canLook?: boolean;
   pointLabel?: string;
   snapshot?: Snapshot;
+  answers?: Answer[];
+  choices?: Choice[];
 };
 
 const elementNames = ["Search", "M", "Add to cart", "Proceed to checkout"];
@@ -84,6 +90,8 @@ function harness(replies: PlanReply[], options: HarnessOptions = {}): Harness {
   let plans = 0;
   let repairs = 0;
   const planInputs: PlanInput[] = [];
+  const questions: Question[] = [];
+  const answers = [...(options.answers ?? [])];
 
   const deps: AgentDeps = {
     domain: "shop.example",
@@ -117,6 +125,11 @@ function harness(replies: PlanReply[], options: HarnessOptions = {}): Harness {
       confirmations.push(request);
       return options.approve ?? false;
     },
+    ask: async (question) => {
+      questions.push(question);
+      return answers.shift() ?? { kind: "stop" };
+    },
+    choices: async () => ({ ok: true, data: options.choices ?? [] }),
     routes: async () => options.routes ?? [],
     match: async (): Promise<MatchReply> => ({
       kind: "match",
@@ -178,6 +191,7 @@ function harness(replies: PlanReply[], options: HarnessOptions = {}): Harness {
     planCalls: () => plans,
     repairCalls: () => repairs,
     planInputs,
+    questions,
   };
 }
 
@@ -244,6 +258,7 @@ describe("runTask", () => {
       brokenSteps: 0,
       repairedSteps: 0,
       screenshots: 0,
+      questionsAsked: 0,
     });
   });
 
@@ -720,5 +735,156 @@ describe("runTask tier 3, looking at a screenshot", () => {
 
     expect(result.outcome).toBe("stuck");
     expect(result.stats.screenshots).toBe(maxScreenshots);
+  });
+});
+
+describe("runTask asks instead of guessing", () => {
+  const sizes: Choice[] = [
+    { index: 1, name: "M" },
+    { index: 5, name: "L" },
+  ];
+  const pickM: Answer = { kind: "option", option: { index: 1, label: "M" } };
+  const done = plan({ status: "done", check: { kind: "text_present", text: "Added to cart" } });
+
+  it("replays and asks at the size step when the request didn't give a size", async () => {
+    const { deps, acted, questions } = harness([], {
+      routes: [savedRoute()],
+      match: { routeId: "route-1", values: {} },
+      choices: sizes,
+      answers: [pickM],
+    });
+
+    const result = await runTask("Add a dress to my cart", deps);
+
+    expect(result).toMatchObject({ outcome: "success", replayed: true });
+    expect(result.stats).toMatchObject({ aiCalls: 1, questionsAsked: 1 });
+    expect(questions[0]?.text).toBe("Which size?");
+    expect(questions[0]?.options.map((option) => option.label)).toEqual(["M", "L"]);
+    expect(acted).toEqual([[{ kind: "click", index: 1 }], [{ kind: "click", index: 2 }]]);
+  });
+
+  it("turns a page option like 'Size L' back into the blank's value", async () => {
+    const route = savedRoute({
+      steps: [
+        {
+          action: { kind: "click", index: 0 },
+          fingerprint: { role: "radio", name: "Size {size}", tag: "button" },
+          risk: "safe",
+        },
+      ],
+    });
+    const { deps, questions } = harness([], {
+      routes: [route],
+      match: { routeId: "route-1", values: {} },
+      choices: [
+        { index: 3, name: "Size M" },
+        { index: 4, name: "Size L" },
+      ],
+      answers: [{ kind: "stop" }],
+    });
+
+    await runTask("Add a dress to my cart", deps);
+
+    expect(questions[0]?.options.map((option) => option.label)).toEqual(["M", "L"]);
+  });
+
+  it("asks before the run for a missing typed value", async () => {
+    const route = savedRoute({
+      blanks: ["item"],
+      steps: [
+        {
+          action: { kind: "type", index: 0, text: "{item}" },
+          fingerprint: { role: "textbox", name: "Search", tag: "input" },
+          risk: "safe",
+        },
+      ],
+    });
+    const { deps, acted, questions } = harness([], {
+      routes: [route],
+      match: { routeId: "route-1", values: {} },
+      answers: [{ kind: "text", text: "red dress" }],
+    });
+
+    const result = await runTask("Search the shop", deps);
+
+    expect(result.outcome).toBe("success");
+    expect(questions[0]).toMatchObject({ text: "What item should I use?", options: [] });
+    expect(acted[0]).toEqual([{ kind: "type", index: 0, text: "red dress" }]);
+  });
+
+  it("asks before the run for a value that is typed first and clicked later", async () => {
+    const route = savedRoute({
+      blanks: ["item", "size"],
+      steps: [
+        {
+          action: { kind: "type", index: 0, text: "{item}" },
+          fingerprint: { role: "textbox", name: "Search", tag: "input" },
+          risk: "safe",
+        },
+        {
+          action: { kind: "click", index: 0 },
+          fingerprint: { role: "button", name: "{item}", tag: "button" },
+          risk: "safe",
+        },
+        sizeStep,
+      ],
+    });
+    const { deps, questions } = harness([], {
+      routes: [route],
+      match: { routeId: "route-1", values: { size: "M" } },
+      choices: [{ index: 0, name: "Search" }],
+      answers: [{ kind: "text", text: "red dress" }],
+    });
+
+    await runTask("Add something in size M to my cart", deps);
+
+    expect(questions).toHaveLength(1);
+    expect(questions[0]).toMatchObject({ text: "What item should I use?", options: [] });
+  });
+
+  it("stops cleanly from a question without counting it against the route", async () => {
+    const { deps, acted, recorded } = harness([], {
+      routes: [savedRoute()],
+      match: { routeId: "route-1", values: {} },
+      choices: sizes,
+      answers: [{ kind: "stop" }],
+    });
+
+    const result = await runTask("Add a dress to my cart", deps);
+
+    expect(result.outcome).toBe("stopped");
+    expect(acted).toEqual([]);
+    expect(recorded).toEqual([]);
+  });
+
+  it("asks during planning and learns the user's pick as a blank", async () => {
+    const { deps, acted, questions, saved } = harness(
+      [
+        plan({ status: "ask", question: "Which size?", blank: "size", options: [1] }),
+        plan({ actions: [{ kind: "click", index: 2, risk: "reversible" }] }),
+        done,
+      ],
+      { answers: [pickM] },
+    );
+
+    const result = await runTask("Add this dress to my cart", deps);
+
+    expect(result.outcome).toBe("success");
+    expect(questions[0]?.options).toEqual([{ index: 1, label: "M" }]);
+    expect(acted[0]).toEqual([{ kind: "click", index: 1 }]);
+    expect(saved[0]?.blanks).toEqual(["size"]);
+    expect(saved[0]?.steps[0]?.fingerprint?.name).toBe("{size}");
+    expect(JSON.stringify(saved[0])).not.toContain('"M"');
+  });
+
+  it("passes a typed answer back to the planner", async () => {
+    const { deps, planInputs } = harness(
+      [plan({ status: "ask", question: "Which colour?", blank: "color", options: [] }), done],
+      { answers: [{ kind: "text", text: "navy" }] },
+    );
+
+    await runTask("Add this dress to my cart", deps);
+
+    expect(planInputs[1]?.history.at(-1)).toContain('the user answered "navy"');
   });
 });

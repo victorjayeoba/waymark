@@ -48,6 +48,10 @@ async function handlePanelRequest(request: PanelRequest): Promise<Result<unknown
       return await captureViewport(tabId);
     }
 
+    if (request.type === "choices") {
+      return await askTab(tabId, { type: "choices", fingerprint: request.fingerprint });
+    }
+
     if (request.type === "point") {
       return await askTab(tabId, { type: "point", x: request.x, y: request.y });
     }

@@ -1,9 +1,12 @@
 import { describe, expect, it } from "vitest";
 import {
+  blankValueIn,
+  blanksPickedOnPage,
   buildRoute,
   fillCheck,
   fillStep,
   isStartPage,
+  missingBlanks,
   repairedStep,
   startPageOf,
   templateText,
@@ -239,5 +242,41 @@ describe("isStartPage", () => {
       isStartPage("https://shop.example/women/?sort=new#top", "https://shop.example/women"),
     ).toBe(true);
     expect(isStartPage("https://shop.example/men", "https://shop.example/women")).toBe(false);
+  });
+});
+
+describe("missing blanks", () => {
+  const sizeStep: RouteStep = {
+    action: { kind: "click", index: 0 },
+    fingerprint: { role: "radio", name: "Size {size}", tag: "input" },
+    risk: "safe",
+  };
+  const searchStep: RouteStep = {
+    action: { kind: "type", index: 0, text: "{item}" },
+    fingerprint: { role: "textbox", name: "Search", tag: "input" },
+    risk: "safe",
+  };
+
+  it("lists the blanks a step needs that have no value yet", () => {
+    expect(missingBlanks(sizeStep, {})).toEqual(["size"]);
+    expect(missingBlanks(sizeStep, { size: "M" })).toEqual([]);
+  });
+
+  it("knows which blanks are chosen on the page and which are typed", () => {
+    const productStep: RouteStep = {
+      action: { kind: "click", index: 0 },
+      fingerprint: { role: "button", name: "{item}", tag: "button" },
+      risk: "safe",
+    };
+
+    expect(blanksPickedOnPage([sizeStep, searchStep])).toEqual(new Set(["size"]));
+    expect(blanksPickedOnPage([searchStep, productStep, sizeStep])).toEqual(new Set(["size"]));
+  });
+
+  it("reads a blank's value back out of a page option", () => {
+    expect(blankValueIn("Size {size}", "Size L", "size")).toBe("L");
+    expect(blankValueIn("{size}", "XL", "size")).toBe("XL");
+    expect(blankValueIn("{item} in {size}", "Red dress in M", "size")).toBe("M");
+    expect(blankValueIn("Size {size}", "Colour red", "size")).toBeNull();
   });
 });
