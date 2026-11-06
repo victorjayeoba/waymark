@@ -1,5 +1,6 @@
 import type { AgentDeps, RunContext } from "./agent";
 import { askForStepChoices, askForTypedValues } from "./ask";
+import { handOff, waitForHuman } from "./handoff";
 import { clearBlocker } from "./popups";
 import { classifyRisk, confirmDescription, riskReason } from "./risk";
 import { fillCheck, fillStep, isStartPage, repairedStep } from "../memory/route-builder";
@@ -83,7 +84,7 @@ export async function tryReplay(context: RunContext): Promise<ReplayOutcome> {
   }
 
   for (const [position, step] of route.steps.entries()) {
-    if (deps.shouldStop()) {
+    if (deps.shouldStop() || !(await waitForHuman(context))) {
       return { kind: "stopped" };
     }
 
@@ -224,6 +225,11 @@ async function replayStep(
 
   const report = await actClearingPopups(context, route, action);
   const result = report.ok ? report.data.steps[0] : undefined;
+
+  // Privacy: the user did this step themselves, so it is left out of the route that gets saved.
+  if (result?.handoff) {
+    return (await handOff(context, result.handoff)) ? { kind: "ok" } : { kind: "stopped" };
+  }
 
   if (!result?.ok && step.optional) {
     return skipStep(context, step, position);
@@ -377,18 +383,26 @@ async function repairTarget(
 
 async function saveRepairs(context: RunContext, route: Route): Promise<boolean> {
   const { steps } = context.replay;
-  const changed = steps.some((step, position) => step !== route.steps[position]);
+  const changed =
+    steps.length !== route.steps.length ||
+    steps.some((step, position) => step !== route.steps[position]);
 
   if (!changed) {
     return false;
   }
 
   try {
-    await context.deps.saveRoute({ ...route, steps });
+    await context.deps.saveRoute({ ...route, steps, blanks: usedBlanks(route, steps) });
     return true;
   } catch {
     return false;
   }
+}
+
+function usedBlanks(route: Route, steps: RouteStep[]): string[] {
+  const templates = JSON.stringify([steps, route.done]);
+
+  return route.blanks.filter((blank) => templates.includes(`{${blank}}`));
 }
 
 function strongestRisk(first: RiskLevel, second: RiskLevel): RiskLevel {

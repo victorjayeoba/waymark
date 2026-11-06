@@ -20,6 +20,8 @@ import type {
 type QuestionOutcome =
   { kind: "continue" } | { kind: "stopped" } | { kind: "declined"; description: string };
 
+type PickedAnswer = Extract<Answer, { kind: "option" | "text" }>;
+
 export async function askForTypedValues(context: RunContext, route: Route): Promise<boolean> {
   const { values } = context.replay;
   const askedAtStep = blanksPickedOnPage(route.steps);
@@ -34,7 +36,7 @@ export async function askForTypedValues(context: RunContext, route: Route): Prom
       options: [],
     });
 
-    if (answer.kind === "stop") {
+    if (!answer) {
       return false;
     }
 
@@ -58,7 +60,7 @@ export async function askForStepChoices(context: RunContext, step: RouteStep): P
       options,
     });
 
-    if (answer.kind === "stop") {
+    if (!answer) {
       return false;
     }
 
@@ -85,7 +87,7 @@ export async function answerPlanQuestion(
     options,
   });
 
-  if (answer.kind === "stop") {
+  if (!answer) {
     return { kind: "stopped" };
   }
 
@@ -110,10 +112,10 @@ export async function answerPlanQuestion(
     context,
   );
 
-  return batch.kind === "declined" ? batch : { kind: "continue" };
+  return batch.kind === "declined" || batch.kind === "stopped" ? batch : { kind: "continue" };
 }
 
-async function ask(context: RunContext, question: Question): Promise<Answer> {
+async function ask(context: RunContext, question: Question): Promise<PickedAnswer | null> {
   const { deps, stats } = context;
   const id = deps.progress.start(`Waiting for your answer: ${question.text}`);
 
@@ -121,7 +123,12 @@ async function ask(context: RunContext, question: Question): Promise<Answer> {
 
   const answer = await deps.ask(question);
 
-  deps.progress.end(id, answer.kind === "stop" ? "stopped" : "done", answerLabel(question, answer));
+  if (answer.kind !== "option" && answer.kind !== "text") {
+    deps.progress.end(id, "stopped", `${question.text} Stopped by you.`);
+    return null;
+  }
+
+  deps.progress.end(id, "done", `${question.text} You chose ${answerValue(answer)}.`);
 
   return answer;
 }
@@ -163,16 +170,8 @@ function templateOf(step: RouteStep): string {
   return step.fingerprint?.name ?? "";
 }
 
-function answerValue(answer: Exclude<Answer, { kind: "stop" }>): string {
+function answerValue(answer: PickedAnswer): string {
   return answer.kind === "option" ? answer.option.label : answer.text;
-}
-
-function answerLabel(question: Question, answer: Answer): string {
-  if (answer.kind === "stop") {
-    return `${question.text} Stopped by you.`;
-  }
-
-  return `${question.text} You chose ${answerValue(answer)}.`;
 }
 
 function elementName(line: string): string {

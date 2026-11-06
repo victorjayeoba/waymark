@@ -49,6 +49,7 @@ Rules:
 - Never repeat an action that already succeeded. If "What happened so far" shows a step already done, look for proof on the page (a confirmation, a counter, a cart or results page) and finish with status "done" when the proof is there.
 - Do only what the user asked. Never go past the point they asked for. Never guess passwords, codes or payment details.
 - If the task needs a choice the user didn't give (a size, colour, date, time slot or plan), never pick one yourself. Reply with status "ask" so the user can choose.
+- Never type a password or a security code, and never try to solve a CAPTCHA, even if the task gives them to you. When the page needs one (a "verify you are human" check, a sign-in, or a one-time, verification or 2FA code), reply with status "handoff". The user does it in the page, then you continue.
 - Set "risk" on every action:
   "consequential" for paying, placing an order, going to checkout, booking, submitting a form that sends data, sending a message, deleting, unsubscribing, or changing passwords or security settings.
   "reversible" for things the user can undo, like adding to a cart or changing a setting.
@@ -88,6 +89,14 @@ When the user has to choose something they didn't say, use this shape, with no a
   "options": [31, 32, 33]
 }
 "options" are the element numbers of the choices on this page. Use [] when the user has to type the answer.
+When the user has to do something on the page themselves, use this shape, with no actions:
+{
+  "thought": "one short sentence",
+  "status": "handoff",
+  "handoff": "sign_in",
+  "summary": "The site needs you to sign in."
+}
+"handoff" is "captcha" for a check that the user is human, "sign_in" for signing in, or "code" for a one-time or verification code.
 
 "el" is always a number from the snapshot, like 12.
 "blank" is optional: when you type, select or click something because of a value in the user's request, name what it is (item, size, color, date, destination). For clicks also give "value": the exact value from the request that made you pick that element.
@@ -232,8 +241,8 @@ const checkSchema = z.discriminatedUnion(
 const planSchema = z.object(
   {
     thought: z.string().catch(""),
-    status: z.enum(["continue", "done", "stuck", "ask"], {
-      error: '"status" must be continue, done, stuck or ask.',
+    status: z.enum(["continue", "done", "stuck", "ask", "handoff"], {
+      error: '"status" must be continue, done, stuck, ask or handoff.',
     }),
     actions: z
       .array(actionSchema, { error: '"actions" must be a list.' })
@@ -244,6 +253,7 @@ const planSchema = z.object(
     question: z.string().trim().min(1).optional().catch(undefined),
     blank: z.string().transform(toBlankName).optional().catch(undefined),
     options: z.array(elementNumber).optional().catch(undefined),
+    handoff: z.enum(["captcha", "sign_in", "code"]).optional().catch(undefined),
   },
   { error: "The reply was not a JSON object." },
 );
@@ -310,6 +320,13 @@ export function parsePlan(content: string, screen?: Viewport): Result<Plan> {
 
   if (plan.status === "ask" && !plan.question) {
     return { ok: false, error: '"question" is required when status is ask.' };
+  }
+
+  if (plan.status === "handoff" && !plan.handoff) {
+    return {
+      ok: false,
+      error: '"handoff" must be captcha, sign_in or code when status is handoff.',
+    };
   }
 
   const pointProblem = pointClickProblem(plan.actions, screen);

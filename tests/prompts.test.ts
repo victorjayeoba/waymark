@@ -288,6 +288,54 @@ describe("asking the user during planning", () => {
   });
 });
 
+describe("handing the page to the user", () => {
+  it("parses a handoff reply with its kind and summary", () => {
+    const reply = parsePlan(
+      JSON.stringify({
+        thought: "This is a sign-in page.",
+        status: "handoff",
+        handoff: "sign_in",
+        summary: "The site needs you to sign in.",
+      }),
+    );
+
+    expect(reply).toMatchObject({
+      ok: true,
+      data: {
+        status: "handoff",
+        handoff: "sign_in",
+        summary: "The site needs you to sign in.",
+        actions: [],
+      },
+    });
+  });
+
+  it("rejects a handoff reply with an unknown or missing kind", () => {
+    expect(parsePlan(JSON.stringify({ status: "handoff", handoff: "solve_it" }))).toEqual({
+      ok: false,
+      error: '"handoff" must be captcha, sign_in or code when status is handoff.',
+    });
+    expect(parsePlan(JSON.stringify({ status: "handoff" })).ok).toBe(false);
+  });
+
+  it("tells the AI to hand off instead of typing secrets or solving checks", () => {
+    const [system] = buildPlanMessages({
+      task: "Sign in",
+      history: [],
+      snapshot: {
+        url: "https://shop.example/",
+        title: "Shop",
+        headings: [],
+        elements: [],
+        omitted: 0,
+      },
+    });
+
+    expect(system?.content).toContain("Never type a password or a security code");
+    expect(system?.content).toContain('"status": "handoff"');
+  });
+});
+
 describe("optional popup clicks", () => {
   it("reads the optional flag on a click", () => {
     const reply = parsePlan(

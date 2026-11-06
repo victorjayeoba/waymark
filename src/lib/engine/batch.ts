@@ -1,9 +1,15 @@
 import type { AgentDeps, RunContext } from "./agent";
+import { handOff } from "./handoff";
 import { classifyRisk, confirmDescription, riskReason } from "./risk";
 import { toPageAction } from "../memory/route-builder";
 import type { PlannedAction, RiskLevel, Snapshot } from "../types";
 
-type BatchOutcome = { kind: "ok" } | { kind: "failed" } | { kind: "declined"; description: string };
+type BatchOutcome =
+  | { kind: "ok" }
+  | { kind: "failed" }
+  | { kind: "handoff" }
+  | { kind: "stopped" }
+  | { kind: "declined"; description: string };
 
 export async function runBatch(
   actions: PlannedAction[],
@@ -13,12 +19,13 @@ export async function runBatch(
   let pending: PlannedAction[] = [];
   let pendingRisks: RiskLevel[] = [];
   let lastTypedLine: string | undefined;
-  const flush = async () => {
-    const ok = pending.length === 0 || (await perform(pending, pendingRisks, context));
+  const flush = async (): Promise<BatchOutcome> => {
+    const outcome: BatchOutcome =
+      pending.length === 0 ? { kind: "ok" } : await perform(pending, pendingRisks, context);
 
     pending = [];
     pendingRisks = [];
-    return ok;
+    return outcome;
   };
 
   for (const action of actions) {
@@ -35,8 +42,10 @@ export async function runBatch(
       continue;
     }
 
-    if (!(await flush())) {
-      return { kind: "failed" };
+    const flushed = await flush();
+
+    if (flushed.kind !== "ok") {
+      return flushed;
     }
 
     const description = confirmDescription(action, targetLine);
@@ -46,12 +55,14 @@ export async function runBatch(
       return { kind: "declined", description };
     }
 
-    if (!(await perform([action], [risk], context))) {
-      return { kind: "failed" };
+    const performed = await perform([action], [risk], context);
+
+    if (performed.kind !== "ok") {
+      return performed;
     }
   }
 
-  return (await flush()) ? { kind: "ok" } : { kind: "failed" };
+  return flush();
 }
 
 export function repeatCount(context: RunContext): number {
@@ -72,16 +83,20 @@ async function perform(
   actions: PlannedAction[],
   risks: RiskLevel[],
   context: RunContext,
-): Promise<boolean> {
+): Promise<BatchOutcome> {
   const { deps, history, stats, recorded } = context;
   const report = await deps.act(actions.map(toPageAction));
 
   if (!report.ok) {
     history.push(`  Actions failed: ${report.error}`);
-    return false;
+    return { kind: "failed" };
   }
 
-  for (const [position, step] of report.data.steps.entries()) {
+  const { steps } = report.data;
+  const handoff = steps.at(-1)?.handoff;
+  const performed = handoff ? steps.slice(0, -1) : steps;
+
+  for (const [position, step] of performed.entries()) {
     const id = deps.progress.start(step.label);
     const action = actions[position];
 
@@ -105,9 +120,13 @@ async function perform(
     }
   }
 
-  stats.actions += report.data.steps.length;
+  stats.actions += performed.length;
 
-  return report.data.steps.every((step) => step.ok);
+  if (handoff) {
+    return (await handOff(context, handoff)) ? { kind: "handoff" } : { kind: "stopped" };
+  }
+
+  return performed.every((step) => step.ok) ? { kind: "ok" } : { kind: "failed" };
 }
 
 async function targetLineOf(

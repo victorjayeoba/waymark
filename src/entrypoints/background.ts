@@ -68,6 +68,10 @@ async function handlePanelRequest(request: PanelRequest): Promise<Result<unknown
       return { ok: true, data: await askTab(tabId, { type: "check", check: request.check }) };
     }
 
+    if (request.type === "human-check") {
+      return { ok: true, data: await askTab(tabId, { type: "human-check" }) };
+    }
+
     return { ok: true, data: await askTab(tabId, { type: "snapshot" }) };
   } catch {
     return { ok: false, error: "Waymark can't run on this page." };

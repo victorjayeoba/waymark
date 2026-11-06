@@ -45,7 +45,9 @@ export type CheckResult = {
   detail: string;
 };
 
-export type PlanStatus = "continue" | "done" | "stuck" | "ask";
+export type PlanStatus = "continue" | "done" | "stuck" | "ask" | "handoff";
+
+export type HandoffKind = "captcha" | "sign_in" | "code";
 
 export type Plan = {
   thought: string;
@@ -56,6 +58,7 @@ export type Plan = {
   question?: string;
   blank?: string;
   options?: number[];
+  handoff?: HandoffKind;
 };
 
 export type Usage = {
@@ -74,6 +77,7 @@ export type TaskStats = {
   questionsAsked: number;
   skippedSteps: number;
   closedPopups: number;
+  handoffs: number;
 };
 
 export type TaskOutcome = "success" | "stuck" | "failed" | "stopped" | "declined";
@@ -137,6 +141,7 @@ export type RunLog = {
   questionsAsked: number;
   skippedSteps: number;
   closedPopups: number;
+  handoffs: number;
 };
 
 export type TargetResult = {
@@ -158,10 +163,21 @@ export type Question = {
   text: string;
   detail: string;
   options: QuestionOption[];
+  continueLabel?: string;
 };
 
 export type Answer =
-  { kind: "option"; option: QuestionOption } | { kind: "text"; text: string } | { kind: "stop" };
+  | { kind: "option"; option: QuestionOption }
+  | { kind: "text"; text: string }
+  | { kind: "stop" }
+  | { kind: "continue" };
+
+export type HumanCheck = {
+  kind: "captcha";
+  detail: string;
+};
+
+export type SecretKind = "password" | "code";
 
 export type Snapshot = PageInfo & {
   headings: string[];
@@ -243,6 +259,10 @@ export type ChoicesRequest = {
   fingerprint: Fingerprint;
 };
 
+export type HumanCheckRequest = {
+  type: "human-check";
+};
+
 export type ContentRequest =
   | SnapshotRequest
   | LocateRequest
@@ -256,7 +276,8 @@ export type ContentRequest =
   | ViewportRequest
   | PointRequest
   | ChoicesRequest
-  | CloseControlRequest;
+  | CloseControlRequest
+  | HumanCheckRequest;
 
 export type TabTarget = {
   tabId?: number;
@@ -283,6 +304,7 @@ export type PanelRequest =
   | (PointRequest & TabTarget)
   | (ChoicesRequest & TabTarget)
   | (CloseControlRequest & TabTarget)
+  | (HumanCheckRequest & TabTarget)
   | RunActionsRequest
   | ReleaseRequest
   | ScreenshotRequest;
@@ -301,6 +323,7 @@ export type LocateResult = Result<LocatedElement> | { ok: false; error: string; 
 export type DescribedElement = {
   fingerprint: Fingerprint;
   closeControl: boolean;
+  secret?: SecretKind;
 };
 
 export type InputMethod = "debugger" | "synthetic" | "page";
@@ -313,6 +336,7 @@ export type ActionStepResult = {
   fingerprint?: Fingerprint;
   closeControl?: boolean;
   blocked?: boolean;
+  handoff?: Exclude<HandoffKind, "captcha">;
 };
 
 export type ActionReport = {
@@ -334,6 +358,7 @@ export type ContentResponses = {
   point: Result<{ label: string }>;
   choices: Result<Choice[]>;
   "close-control": Result<TargetResult>;
+  "human-check": HumanCheck | null;
 };
 
 export type PanelResponses = {
@@ -346,6 +371,7 @@ export type PanelResponses = {
   point: Result<{ label: string }>;
   choices: Result<Choice[]>;
   "close-control": Result<TargetResult>;
+  "human-check": Result<HumanCheck | null>;
 };
 
 export type FingerprintAttributes = {

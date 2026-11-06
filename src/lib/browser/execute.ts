@@ -8,6 +8,7 @@ import type {
   InputMethod,
   PageAction,
   Result,
+  SecretKind,
 } from "../types";
 
 const settleStartMilliseconds = 250;
@@ -17,6 +18,10 @@ const detachedNotice =
   "The debugging bar was closed, so Waymark switched to simulated input for the rest of this run.";
 const noDebuggerNotice =
   "Waymark couldn't attach to this tab, so it used simulated input. Some sites ignore simulated clicks.";
+const secretRefusals: Record<SecretKind, Pick<ActionStepResult, "error" | "handoff">> = {
+  password: { error: "Waymark never types passwords.", handoff: "sign_in" },
+  code: { error: "Waymark never types security codes.", handoff: "code" },
+};
 
 export async function runActions(
   tabId: number,
@@ -61,6 +66,17 @@ async function runAction(
 ): Promise<ActionStepResult> {
   try {
     const described = await describeTarget(tabId, action);
+    const refusal = action.kind === "type" ? typingRefusal(described) : null;
+
+    if (refusal) {
+      return {
+        label: describeAction(action),
+        ok: false,
+        via: useDebugger ? "debugger" : "synthetic",
+        ...refusal,
+      };
+    }
+
     const step = await performAction(tabId, action, useDebugger);
 
     return described ? { ...step, ...described } : step;
@@ -157,6 +173,18 @@ async function describeTarget(
   const described = await askTab(tabId, { type: "describe", index: action.index });
 
   return described.ok ? described.data : undefined;
+}
+
+// Security: Waymark never types passwords or security codes, whoever asked for the typing,
+// and never types into a field it couldn't check first.
+function typingRefusal(
+  described: DescribedElement | undefined,
+): Pick<ActionStepResult, "error" | "handoff"> | null {
+  if (!described) {
+    return { error: "Waymark couldn't check this field, so it didn't type into it." };
+  }
+
+  return described.secret ? secretRefusals[described.secret] : null;
 }
 
 function fromResult(result: Result<{ label: string }>, via: InputMethod): ActionStepResult {

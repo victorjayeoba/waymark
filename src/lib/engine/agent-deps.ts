@@ -34,6 +34,7 @@ export function createAgentDeps(options: AgentDepsOptions): AgentDeps {
     target: (fingerprint, waitMilliseconds) =>
       requestFromPage({ type: "target", fingerprint, waitMilliseconds, tabId }),
     closeControl: (index) => requestFromPage({ type: "close-control", index, tabId }),
+    humanCheck: () => requestFromPage({ type: "human-check", tabId }),
     canLook: settings.visionModel.trim() !== "",
     screenshot: () => requestFromPage({ type: "screenshot", tabId }),
     inspect: (point) => requestFromPage({ type: "point", x: point.x, y: point.y, tabId }),

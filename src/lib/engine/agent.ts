@@ -3,6 +3,7 @@ import type { PlanInput, RepairInput } from "./prompts";
 import { countUsage, tryReplay, verify } from "./replay";
 import { answerPlanQuestion } from "./ask";
 import { repeatCount, runBatch } from "./batch";
+import { handOffPlan, waitForHuman } from "./handoff";
 import { confirmDescription } from "./risk";
 import { buildRoute, type RecordedStep } from "../memory/route-builder";
 import type {
@@ -12,6 +13,7 @@ import type {
   CheckResult,
   Choice,
   Fingerprint,
+  HumanCheck,
   PageAction,
   PlannedAction,
   Point,
@@ -54,6 +56,7 @@ export type AgentDeps = {
   repair: (input: RepairInput) => Promise<RepairReply>;
   target: (fingerprint: Fingerprint, waitMilliseconds?: number) => Promise<Result<TargetResult>>;
   closeControl: (index: number) => Promise<Result<TargetResult>>;
+  humanCheck: () => Promise<Result<HumanCheck | null>>;
   canLook: boolean;
   screenshot: () => Promise<Result<Screenshot>>;
   inspect: (point: Point) => Promise<Result<{ label: string }>>;
@@ -71,6 +74,7 @@ export type RunContext = {
   replay: ReplayProgress;
   turnSteps: string[];
   repeats: Map<string, number>;
+  solvedChecks: Set<string>;
   lookNext: boolean;
   startUrl?: string;
   lastPage?: string;
@@ -103,12 +107,14 @@ export async function runTask(task: string, deps: AgentDeps): Promise<TaskResult
       questionsAsked: 0,
       skippedSteps: 0,
       closedPopups: 0,
+      handoffs: 0,
     },
     history: [],
     recorded: [],
     replay: { labels: [], steps: [], values: {} },
     turnSteps: [],
     repeats: new Map(),
+    solvedChecks: new Set(),
     lookNext: false,
   };
   const finish = (
@@ -126,7 +132,8 @@ export async function runTask(task: string, deps: AgentDeps): Promise<TaskResult
   const replay = await tryReplay(context);
 
   if (replay.kind === "success") {
-    const repairs = replay.updated ? ` ${repairNote(context.stats.repairedSteps)}` : "";
+    const repaired = replay.updated && context.stats.repairedSteps > 0;
+    const repairs = repaired ? ` ${repairNote(context.stats.repairedSteps)}` : "";
 
     await deps.recordRoute(replay.route.id, true);
     return finish("success", `Done using your saved route for ${replay.route.domain}.${repairs}`, {
@@ -150,7 +157,7 @@ export async function runTask(task: string, deps: AgentDeps): Promise<TaskResult
   }
 
   for (let turn = 1; turn <= maxPlanningTurns; turn += 1) {
-    if (deps.shouldStop()) {
+    if (deps.shouldStop() || !(await waitForHuman(context))) {
       return finish("stopped", "Stopped by you.");
     }
 
@@ -228,6 +235,16 @@ export async function runTask(task: string, deps: AgentDeps): Promise<TaskResult
       continue;
     }
 
+    if (plan.status === "handoff") {
+      deps.progress.end(thinking, "done", plan.thought || "The page needs you");
+
+      if (!(await handOffPlan(context, plan, turn))) {
+        return finish("stopped", "Stopped by you.");
+      }
+
+      continue;
+    }
+
     if (plan.status === "done") {
       if (!plan.check) {
         deps.progress.end(thinking, "failed", "The AI said done without a check");
@@ -271,6 +288,11 @@ export async function runTask(task: string, deps: AgentDeps): Promise<TaskResult
     context.startUrl ??= snapshot.data.url;
 
     const batch = await runBatch(plan.actions, snapshot.data, context);
+
+    if (batch.kind === "stopped") {
+      return finish("stopped", "Stopped by you.");
+    }
+
     const repeated = repeatCount(context);
 
     if (repeated >= maxRepeats) {

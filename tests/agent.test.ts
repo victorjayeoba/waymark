@@ -11,8 +11,10 @@ import type { PlanInput } from "../src/lib/engine/prompts";
 import type {
   ActionReport,
   Answer,
+  ActionStepResult,
   Choice,
   Fingerprint,
+  HumanCheck,
   PageAction,
   Plan,
   Question,
@@ -66,6 +68,8 @@ type HarnessOptions = {
   choices?: Choice[];
   popup?: FakePopup;
   closeControlNames?: string[];
+  humanChecks?: (HumanCheck | null)[];
+  secretFields?: Record<number, "sign_in" | "code">;
 };
 
 type FakePopup = {
@@ -110,6 +114,7 @@ function harness(replies: PlanReply[], options: HarnessOptions = {}): Harness {
   const questions: Question[] = [];
   const answers = [...(options.answers ?? [])];
   const targetWaits: (number | undefined)[] = [];
+  const humanChecks = [...(options.humanChecks ?? [])];
   const { popup } = options;
   let acts = 0;
   let popupOpen = false;
@@ -129,27 +134,31 @@ function harness(replies: PlanReply[], options: HarnessOptions = {}): Harness {
     act: async (actions) => {
       acted.push(actions);
 
-      const report: ActionReport = {
-        steps: actions.map((action) => {
-          const name = "index" in action ? elementNames[action.index] : undefined;
-          const blocked =
-            popupOpen && name !== undefined && (popup?.blocks.includes(name) ?? false);
+      const steps = actions.map((action): ActionStepResult => {
+        const name = "index" in action ? elementNames[action.index] : undefined;
+        const blocked = popupOpen && name !== undefined && (popup?.blocks.includes(name) ?? false);
+        const handoff = action.kind === "type" ? options.secretFields?.[action.index] : undefined;
 
-          if (popupOpen && closesPopup(action)) {
-            popupOpen = false;
-          }
+        if (popupOpen && closesPopup(action)) {
+          popupOpen = false;
+        }
 
-          return {
-            label: `did ${action.kind === "goto" ? action.url : action.kind}`,
-            ok: !blocked && action.kind !== options.failAction,
-            via: "debugger",
-            error: blocked || action.kind === options.failAction ? "covered by a popup" : undefined,
-            fingerprint: "index" in action ? fingerprintFor(action.index) : undefined,
-            closeControl: options.closeControlNames?.includes(name ?? "") ? true : undefined,
-            blocked: blocked ? true : undefined,
-          };
-        }),
-      };
+        if (handoff) {
+          return { label: "Type into a secret field", ok: false, via: "debugger", handoff };
+        }
+
+        return {
+          label: `did ${action.kind === "goto" ? action.url : action.kind}`,
+          ok: !blocked && action.kind !== options.failAction,
+          via: "debugger",
+          error: blocked || action.kind === options.failAction ? "covered by a popup" : undefined,
+          fingerprint: "index" in action ? fingerprintFor(action.index) : undefined,
+          closeControl: options.closeControlNames?.includes(name ?? "") ? true : undefined,
+          blocked: blocked ? true : undefined,
+        };
+      });
+      const refused = steps.findIndex((step) => step.handoff);
+      const report: ActionReport = { steps: refused === -1 ? steps : steps.slice(0, refused + 1) };
 
       acts += 1;
 
@@ -177,6 +186,7 @@ function harness(replies: PlanReply[], options: HarnessOptions = {}): Harness {
       popup?.closeControl
         ? { ok: true, data: popup.closeControl }
         : { ok: false, error: "No close button" },
+    humanCheck: async () => ({ ok: true, data: humanChecks.shift() ?? null }),
     routes: async () => options.routes ?? [],
     match: async (): Promise<MatchReply> => ({
       kind: "match",
@@ -315,6 +325,7 @@ describe("runTask", () => {
       questionsAsked: 0,
       skippedSteps: 0,
       closedPopups: 0,
+      handoffs: 0,
     });
   });
 
@@ -1090,5 +1101,181 @@ describe("runTask with popups that come and go", () => {
       "{size}",
       "Add to cart",
     ]);
+  });
+});
+
+describe("runTask hands the page to the user", () => {
+  const match = { routeId: "route-1", values: { size: "M" } };
+  const captcha: HumanCheck = { kind: "captcha", detail: "reCAPTCHA" };
+  const proceed: Answer = { kind: "continue" };
+  const done = plan({ status: "done", check: { kind: "text_present", text: "Added to cart" } });
+  const passwordStep: RouteStep = {
+    action: { kind: "type", index: 0, text: "{text1}" },
+    fingerprint: { role: "textbox", name: "Search", tag: "input" },
+    risk: "safe",
+  };
+
+  it("waits for the user to solve a check before a replay step, then finishes", async () => {
+    const { deps, acted, questions } = harness([], {
+      routes: [savedRoute()],
+      match,
+      humanChecks: [captcha, null],
+      answers: [proceed],
+    });
+
+    const result = await runTask("Add size M to my cart", deps);
+
+    expect(result).toMatchObject({ outcome: "success", replayed: true });
+    expect(result.stats).toMatchObject({ aiCalls: 1, handoffs: 1, questionsAsked: 0 });
+    expect(questions[0]).toEqual({
+      text: "This site wants to check you're human.",
+      detail:
+        "Solve it in the page, then press Continue. Waymark never solves these checks itself.",
+      options: [],
+      continueLabel: "Continue",
+    });
+    expect(acted).toEqual([[{ kind: "click", index: 1 }], [{ kind: "click", index: 2 }]]);
+  });
+
+  it("shows the card again while the check is still there", async () => {
+    const { deps, questions } = harness([], {
+      routes: [savedRoute()],
+      match,
+      humanChecks: [captcha, captcha, null],
+      answers: [proceed, proceed],
+    });
+
+    const result = await runTask("Add size M to my cart", deps);
+
+    expect(result.outcome).toBe("success");
+    expect(questions).toHaveLength(2);
+    expect(result.stats.handoffs).toBe(2);
+  });
+
+  it("takes the user's word after two Continues for a check that stays on the page", async () => {
+    const { deps, questions } = harness([], {
+      routes: [savedRoute()],
+      match,
+      humanChecks: Array.from({ length: 6 }, () => captcha),
+      answers: [proceed, proceed],
+    });
+
+    const result = await runTask("Add size M to my cart", deps);
+
+    expect(result.outcome).toBe("success");
+    expect(questions).toHaveLength(2);
+  });
+
+  it("stops from the card without counting it against the route", async () => {
+    const { deps, acted, recorded } = harness([], {
+      routes: [savedRoute()],
+      match,
+      humanChecks: [captcha],
+      answers: [{ kind: "stop" }],
+    });
+
+    const result = await runTask("Add size M to my cart", deps);
+
+    expect(result.outcome).toBe("stopped");
+    expect(acted).toEqual([]);
+    expect(recorded).toEqual([]);
+  });
+
+  it("lets the user sign in at a replay step that would type a password", async () => {
+    const route = savedRoute({
+      blanks: ["size", "text1"],
+      steps: [sizeStep, passwordStep, cartStep],
+    });
+    const { deps, acted, questions, saved } = harness([], {
+      routes: [route],
+      match: { routeId: "route-1", values: { size: "M", text1: "typed value" } },
+      secretFields: { 0: "sign_in" },
+      answers: [proceed],
+    });
+
+    const result = await runTask("Add size M to my cart", deps);
+
+    expect(result).toMatchObject({ outcome: "success", replayed: true });
+    expect(result.summary).not.toContain("repaired");
+    expect(result.stats).toMatchObject({ actions: 2, handoffs: 1 });
+    expect(questions[0]?.text).toBe("Please sign in yourself.");
+    expect(acted[1]).toEqual([{ kind: "type", index: 0, text: "typed value" }]);
+    expect(acted[2]).toEqual([{ kind: "click", index: 2 }]);
+    expect(saved[0]?.steps).toEqual([sizeStep, cartStep]);
+    expect(saved[0]?.blanks).toEqual(["size"]);
+  });
+
+  it("lets the user sign in during planning and never saves the refused step", async () => {
+    const { deps, planInputs, questions, saved } = harness(
+      [
+        plan({
+          actions: [
+            { kind: "type", index: 0, text: "me@example.com", blank: "email", risk: "safe" },
+            { kind: "type", index: 1, text: "hunter2", risk: "safe" },
+            { kind: "click", index: 2, risk: "safe" },
+          ],
+        }),
+        plan({ actions: [{ kind: "click", index: 2, risk: "reversible" }] }),
+        done,
+      ],
+      { secretFields: { 1: "sign_in" }, answers: [proceed] },
+    );
+
+    const result = await runTask("Sign in and add the dress to my cart", deps);
+
+    expect(result.outcome).toBe("success");
+    expect(result.stats).toMatchObject({ actions: 2, handoffs: 1 });
+    expect(questions[0]?.text).toBe("Please sign in yourself.");
+    expect(planInputs[1]?.history.at(-1)).toBe("  The user signed in themselves.");
+    expect(saved[0]?.steps.map((step) => step.action)).toEqual([
+      { kind: "type", index: 0, text: "{email}" },
+      { kind: "click", index: 2 },
+    ]);
+    expect(JSON.stringify(saved[0])).not.toContain("hunter2");
+  });
+
+  it("stops when the user presses Stop instead of entering the code", async () => {
+    const { deps, planCalls } = harness(
+      [plan({ actions: [{ kind: "type", index: 1, text: "123456", risk: "safe" }] })],
+      { secretFields: { 1: "code" }, answers: [{ kind: "stop" }] },
+    );
+
+    const result = await runTask("Sign in", deps);
+
+    expect(result.outcome).toBe("stopped");
+    expect(planCalls()).toBe(1);
+  });
+
+  it("hands the page over when the AI says the user is needed, then plans on", async () => {
+    const { deps, acted, planInputs, questions } = harness(
+      [plan({ status: "handoff", handoff: "code", summary: "The site sent a code." }), done],
+      { answers: [proceed] },
+    );
+
+    const result = await runTask("Add the dress to my cart", deps);
+
+    expect(result.outcome).toBe("success");
+    expect(questions[0]).toMatchObject({
+      text: "Enter the code yourself.",
+      detail: "Waymark never types security codes. Enter it on the page, then press Continue.",
+    });
+    expect(acted).toEqual([]);
+    expect(planInputs[1]?.history).toEqual([
+      "Turn 1: you handed the page to the user. The site sent a code.",
+      "  The user entered the code themselves.",
+    ]);
+  });
+
+  it("checks for a CAPTCHA before planning too, and counts every hand-off", async () => {
+    const { deps, planCalls } = harness(
+      [plan({ status: "handoff", handoff: "sign_in", summary: "Sign-in page." }), done],
+      { humanChecks: [captcha, null], answers: [proceed, proceed] },
+    );
+
+    const result = await runTask("Add the dress to my cart", deps);
+
+    expect(result.outcome).toBe("success");
+    expect(planCalls()).toBe(2);
+    expect(result.stats.handoffs).toBe(2);
   });
 });

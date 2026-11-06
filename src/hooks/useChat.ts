@@ -160,6 +160,7 @@ export function useChat() {
       questionsAsked: result.stats.questionsAsked,
       skippedSteps: result.stats.skippedSteps,
       closedPopups: result.stats.closedPopups,
+      handoffs: result.stats.handoffs,
     }).catch(() => undefined);
 
     if (!isCurrent(id)) {
