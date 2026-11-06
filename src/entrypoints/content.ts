@@ -1,18 +1,14 @@
 import { browser, defineContentScript } from "#imports";
+import { evaluateCheck, scrollPage, selectOption } from "@/lib/dom/act";
 import {
   choicesLike,
-  closeControlFor,
   describeElementAt,
-  evaluateCheck,
-  inspectPoint,
-  locate,
-  performSynthetic,
   rememberElements,
-  scrollPage,
-  selectOption,
   targetFingerprint,
-  waitForSettle,
-} from "@/lib/dom/act";
+} from "@/lib/dom/elements";
+import { closeControlFor, inspectPoint, locate } from "@/lib/dom/locate";
+import { performSynthetic } from "@/lib/dom/synthetic";
+import { waitForSettle } from "@/lib/dom/wait";
 import { isContentRequest } from "@/lib/messages";
 import { buildSnapshot } from "@/lib/dom/page";
 import type { ContentRequest } from "@/lib/types";
