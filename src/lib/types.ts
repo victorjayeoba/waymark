@@ -1,0 +1,341 @@
+export type ProviderId = "groq" | "openai" | "openrouter" | "custom";
+
+export type Settings = {
+  provider: ProviderId;
+  baseUrl: string;
+  apiKey: string;
+  model: string;
+  visionModel: string;
+};
+
+export type PageInfo = {
+  url: string;
+  title: string;
+};
+
+export type Result<T> = { ok: true; data: T } | { ok: false; error: string };
+
+export type ScrollDirection = "up" | "down";
+
+export type KeyName = "Enter" | "Escape" | "Tab";
+
+export type PageAction =
+  | { kind: "click"; index: number }
+  | { kind: "type"; index: number; text: string }
+  | { kind: "select"; index: number; option: string }
+  | { kind: "press"; key: KeyName }
+  | { kind: "scroll"; direction: ScrollDirection }
+  | { kind: "goto"; url: string }
+  | { kind: "click_at"; x: number; y: number };
+
+export type RiskLevel = "safe" | "reversible" | "consequential";
+
+export type PlannedAction = PageAction & {
+  risk?: RiskLevel;
+  blank?: string;
+  value?: string;
+};
+
+export type Check =
+  { kind: "text_present"; text: string } | { kind: "url_matches"; pattern: string };
+
+export type CheckResult = {
+  passed: boolean;
+  detail: string;
+};
+
+export type PlanStatus = "continue" | "done" | "stuck";
+
+export type Plan = {
+  thought: string;
+  status: PlanStatus;
+  actions: PlannedAction[];
+  check?: Check;
+  summary?: string;
+};
+
+export type Usage = {
+  promptTokens: number;
+  completionTokens: number;
+};
+
+export type TaskStats = {
+  aiCalls: number;
+  promptTokens: number;
+  completionTokens: number;
+  actions: number;
+  brokenSteps: number;
+  repairedSteps: number;
+  screenshots: number;
+};
+
+export type TaskOutcome = "success" | "stuck" | "failed" | "stopped" | "declined";
+
+export type TaskResult = {
+  outcome: TaskOutcome;
+  summary: string;
+  stats: TaskStats;
+  replayed: boolean;
+  routeSaved: boolean;
+};
+
+export type RouteStep = {
+  action: PageAction;
+  fingerprint?: Fingerprint;
+  risk: RiskLevel;
+};
+
+export type RouteStats = {
+  runs: number;
+  successes: number;
+  failStreak: number;
+  lastSuccess?: number;
+};
+
+export type Route = {
+  id: string;
+  domain: string;
+  description: string;
+  blanks: string[];
+  startUrl?: string;
+  steps: RouteStep[];
+  done: Check;
+  stats: RouteStats;
+  stale: boolean;
+  createdAt: number;
+  version: 1;
+};
+
+export type RouteMatch = {
+  routeId: string;
+  values: Record<string, string>;
+};
+
+export type RunLog = {
+  id: string;
+  domain: string;
+  routeId?: string;
+  startedAt: number;
+  milliseconds: number;
+  outcome: TaskOutcome;
+  replayed: boolean;
+  aiCalls: number;
+  promptTokens: number;
+  completionTokens: number;
+  actions: number;
+  brokenSteps: number;
+  repairedSteps: number;
+  screenshots: number;
+};
+
+export type TargetResult = {
+  index: number;
+  label: string;
+};
+
+export type Snapshot = PageInfo & {
+  headings: string[];
+  elements: string[];
+  omitted: number;
+};
+
+export type Screenshot = {
+  dataUrl: string;
+  width: number;
+  height: number;
+};
+
+export type Viewport = {
+  width: number;
+  height: number;
+};
+
+export type SnapshotRequest = {
+  type: "snapshot";
+};
+
+export type LocateRequest = {
+  type: "locate";
+  index: number;
+};
+
+export type SelectRequest = {
+  type: "select";
+  index: number;
+  option: string;
+};
+
+export type ScrollRequest = {
+  type: "scroll";
+  direction: ScrollDirection;
+};
+
+export type SettleRequest = {
+  type: "settle";
+};
+
+export type SyntheticRequest = {
+  type: "synthetic";
+  action: PageAction;
+};
+
+export type CheckRequest = {
+  type: "check";
+  check: Check;
+};
+
+export type DescribeRequest = {
+  type: "describe";
+  index: number;
+};
+
+export type TargetRequest = {
+  type: "target";
+  fingerprint: Fingerprint;
+};
+
+export type ViewportRequest = {
+  type: "viewport";
+};
+
+export type PointRequest = Point & {
+  type: "point";
+};
+
+export type ContentRequest =
+  | SnapshotRequest
+  | LocateRequest
+  | SelectRequest
+  | ScrollRequest
+  | SettleRequest
+  | SyntheticRequest
+  | CheckRequest
+  | DescribeRequest
+  | TargetRequest
+  | ViewportRequest
+  | PointRequest;
+
+export type TabTarget = {
+  tabId?: number;
+};
+
+export type RunActionsRequest = TabTarget & {
+  type: "run-actions";
+  actions: PageAction[];
+  keepAttached?: boolean;
+};
+
+export type ReleaseRequest = TabTarget & {
+  type: "release";
+};
+
+export type ScreenshotRequest = TabTarget & {
+  type: "screenshot";
+};
+
+export type PanelRequest =
+  | (SnapshotRequest & TabTarget)
+  | (CheckRequest & TabTarget)
+  | (TargetRequest & TabTarget)
+  | (PointRequest & TabTarget)
+  | RunActionsRequest
+  | ReleaseRequest
+  | ScreenshotRequest;
+
+export type Point = {
+  x: number;
+  y: number;
+};
+
+export type LocatedElement = Point & {
+  label: string;
+};
+
+export type InputMethod = "debugger" | "synthetic" | "page";
+
+export type ActionStepResult = {
+  label: string;
+  ok: boolean;
+  via: InputMethod;
+  error?: string;
+  fingerprint?: Fingerprint;
+};
+
+export type ActionReport = {
+  steps: ActionStepResult[];
+  notice?: string;
+};
+
+export type ContentResponses = {
+  snapshot: Snapshot;
+  locate: Result<LocatedElement>;
+  select: Result<{ label: string }>;
+  scroll: Result<{ label: string }>;
+  settle: PageInfo;
+  synthetic: Result<{ label: string }>;
+  check: CheckResult;
+  describe: Result<Fingerprint>;
+  target: Result<TargetResult>;
+  viewport: Viewport;
+  point: Result<{ label: string }>;
+};
+
+export type PanelResponses = {
+  snapshot: Result<Snapshot>;
+  check: Result<CheckResult>;
+  target: Result<TargetResult>;
+  "run-actions": Result<ActionReport>;
+  release: Result<null>;
+  screenshot: Result<Screenshot>;
+  point: Result<{ label: string }>;
+};
+
+export type FingerprintAttributes = {
+  id?: string;
+  name?: string;
+  testid?: string;
+  type?: string;
+  placeholder?: string;
+  hrefPath?: string;
+};
+
+export type Fingerprint = {
+  role: string;
+  name: string;
+  tag: string;
+  text?: string;
+  attrs?: FingerprintAttributes;
+  css?: string;
+  near?: string;
+};
+
+export type ActiveTab = {
+  id: number;
+  title: string;
+  url: string;
+  favIconUrl?: string;
+};
+
+export type StepStatus = "running" | "done" | "failed" | "stopped";
+
+export type RunStep = {
+  id: string;
+  label: string;
+  status: StepStatus;
+};
+
+export type RunStatus = "running" | "done" | "failed" | "stopped";
+
+export type Run = {
+  id: string;
+  request: string;
+  status: RunStatus;
+  steps: RunStep[];
+  startedAt: number;
+  endedAt?: number;
+  reply?: string;
+  output?: string;
+  error?: string;
+  note?: string;
+  stats?: TaskStats;
+};

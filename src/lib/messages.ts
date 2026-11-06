@@ -1,0 +1,65 @@
+import { browser } from "#imports";
+import type { ContentRequest, ContentResponses, PanelRequest, PanelResponses } from "./types";
+
+const contentScriptFile = "/content-scripts/content.js";
+const contentRequestTypes = new Set([
+  "snapshot",
+  "locate",
+  "select",
+  "scroll",
+  "settle",
+  "synthetic",
+  "check",
+  "describe",
+  "target",
+  "viewport",
+  "point",
+]);
+const panelRequestTypes = new Set([
+  "snapshot",
+  "check",
+  "target",
+  "run-actions",
+  "release",
+  "screenshot",
+  "point",
+]);
+
+export function isContentRequest(value: unknown): value is ContentRequest {
+  return isObject(value) && typeof value.type === "string" && contentRequestTypes.has(value.type);
+}
+
+export function isPanelRequest(value: unknown): value is PanelRequest {
+  if (!isObject(value) || typeof value.type !== "string") {
+    return false;
+  }
+
+  if (value.type === "run-actions") {
+    return Array.isArray(value.actions);
+  }
+
+  return panelRequestTypes.has(value.type);
+}
+
+export async function requestFromPage<T extends PanelRequest>(
+  request: T,
+): Promise<PanelResponses[T["type"]]> {
+  return await browser.runtime.sendMessage(request);
+}
+
+export async function askTab<T extends ContentRequest>(
+  tabId: number,
+  request: T,
+): Promise<ContentResponses[T["type"]]> {
+  try {
+    return await browser.tabs.sendMessage(tabId, request);
+  } catch {
+    await browser.scripting.executeScript({ target: { tabId }, files: [contentScriptFile] });
+
+    return await browser.tabs.sendMessage(tabId, request);
+  }
+}
+
+function isObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null;
+}
