@@ -26,6 +26,7 @@ web-ext.config.ts
 *.sw?
 
 .playwright-mcp
+.claude/
 
 # Private planning and working files, kept on the owner's machine only
 docs/
