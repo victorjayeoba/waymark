@@ -1,12 +1,14 @@
 import type { AgentDeps, RunContext } from "./agent";
 import { askForStepChoices, askForTypedValues } from "./ask";
-import { handOff, waitForHuman } from "./handoff";
+import { handOff } from "./handoff";
 import { clearBlocker } from "./popups";
-import { classifyRisk, confirmDescription, riskReason } from "./risk";
+import { classifyRisk, confirmDescription, needsApproval, riskReason } from "./risk";
 import { fillCheck, fillStep, isStartPage, repairedStep } from "../memory/route-builder";
+import { delay } from "../dom/wait";
 import type {
   ActionReport,
   Check,
+  CheckResult,
   Fingerprint,
   PageAction,
   Result,
@@ -38,6 +40,9 @@ type StepTarget = {
 
 const optionalWaitMilliseconds = 1500;
 const maxCloseAttempts = 2;
+// Sites like GitHub finish an action seconds after the click, so a done check gets a grace period.
+const checkGraceMilliseconds = 8000;
+const checkPollMilliseconds = 500;
 
 export async function tryReplay(context: RunContext): Promise<ReplayOutcome> {
   const { deps, task } = context;
@@ -70,7 +75,20 @@ export async function tryReplay(context: RunContext): Promise<ReplayOutcome> {
     return { kind: "none" };
   }
 
-  deps.progress.end(matching, "done", `Replaying your saved route (${route.steps.length} steps)`);
+  deps.progress.end(matching, "done", "Found a saved route that fits");
+
+  return replayRoute(context, route, values);
+}
+
+export async function replayRoute(
+  context: RunContext,
+  route: Route,
+  values: Record<string, string>,
+): Promise<Exclude<ReplayOutcome, { kind: "none" }>> {
+  const { deps } = context;
+  const replaying = deps.progress.start(`Replaying your saved route (${route.steps.length} steps)`);
+
+  deps.progress.end(replaying, "done");
   context.replay.values = values;
 
   if (!(await askForTypedValues(context, route))) {
@@ -84,7 +102,7 @@ export async function tryReplay(context: RunContext): Promise<ReplayOutcome> {
   }
 
   for (const [position, step] of route.steps.entries()) {
-    if (deps.shouldStop() || !(await waitForHuman(context))) {
+    if (deps.shouldStop()) {
       return { kind: "stopped" };
     }
 
@@ -131,6 +149,21 @@ export async function verify(
   return result.data;
 }
 
+export async function waitForCheck(
+  run: () => Promise<Result<CheckResult>>,
+  graceMilliseconds = checkGraceMilliseconds,
+): Promise<Result<CheckResult>> {
+  const deadline = Date.now() + graceMilliseconds;
+  let result = await run();
+
+  while (!(result.ok && result.data.passed) && Date.now() < deadline) {
+    await delay(checkPollMilliseconds);
+    result = await run();
+  }
+
+  return result;
+}
+
 export function countUsage(stats: TaskStats, usage: Usage) {
   stats.aiCalls += 1;
   stats.promptTokens += usage.promptTokens;
@@ -145,7 +178,9 @@ async function openStartPage(context: RunContext, route: Route): Promise<Result<
     return page;
   }
 
-  if (!route.startUrl || isStartPage(page.data.url, route.startUrl)) {
+  const opensItsOwnPage = route.steps[0]?.action.kind === "goto";
+
+  if (!route.startUrl || opensItsOwnPage || isStartPage(page.data.url, route.startUrl)) {
     context.startUrl = page.data.url;
     return { ok: true, data: null };
   }
@@ -214,7 +249,7 @@ async function replayStep(
 
   const risk = strongestRisk(step.risk, classifyRisk(action, target?.line, undefined));
 
-  if (risk === "consequential") {
+  if (needsApproval(action, target?.line, risk, deps.fullAccess)) {
     const description = confirmDescription(action, target?.line);
     const approved = await deps.confirm({ description, reason: riskReason(target?.line) });
 

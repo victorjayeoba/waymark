@@ -1,6 +1,7 @@
 import { browser } from "#imports";
 import { attach, click, detach, isAttached, pressKey, replaceText } from "./input";
 import { askTab } from "../messages";
+import { getPasswordForUrl } from "../memory/secrets";
 import type {
   ActionReport,
   ActionStepResult,
@@ -8,8 +9,12 @@ import type {
   InputMethod,
   PageAction,
   Result,
-  SecretKind,
 } from "../types";
+
+type SecretTyping =
+  | { kind: "normal" }
+  | { kind: "refuse"; result: Pick<ActionStepResult, "error" | "handoff"> }
+  | { kind: "fill"; password: string };
 
 const settleStartMilliseconds = 250;
 const loadPollMilliseconds = 150;
@@ -18,10 +23,6 @@ const detachedNotice =
   "The debugging bar was closed, so Waymark switched to simulated input for the rest of this run.";
 const noDebuggerNotice =
   "Waymark couldn't attach to this tab, so it used simulated input. Some sites ignore simulated clicks.";
-const secretRefusals: Record<SecretKind, Pick<ActionStepResult, "error" | "handoff">> = {
-  password: { error: "Waymark never types passwords.", handoff: "sign_in" },
-  code: { error: "Waymark never types security codes.", handoff: "code" },
-};
 
 export async function runActions(
   tabId: number,
@@ -66,15 +67,24 @@ async function runAction(
 ): Promise<ActionStepResult> {
   try {
     const described = await describeTarget(tabId, action);
-    const refusal = action.kind === "type" ? typingRefusal(described) : null;
 
-    if (refusal) {
-      return {
-        label: describeAction(action),
-        ok: false,
-        via: useDebugger ? "debugger" : "synthetic",
-        ...refusal,
-      };
+    if (action.kind === "type") {
+      const secret = await resolveSecretTyping(tabId, described);
+
+      if (secret.kind === "refuse") {
+        return {
+          label: describeAction(action),
+          ok: false,
+          via: useDebugger ? "debugger" : "synthetic",
+          ...secret.result,
+        };
+      }
+
+      if (secret.kind === "fill") {
+        const step = await performAction(tabId, { ...action, text: secret.password }, useDebugger);
+
+        return { ...step, ...described };
+      }
     }
 
     const step = await performAction(tabId, action, useDebugger);
@@ -175,16 +185,47 @@ async function describeTarget(
   return described.ok ? described.data : undefined;
 }
 
-// Security: Waymark never types passwords or security codes, whoever asked for the typing,
-// and never types into a field it couldn't check first.
-function typingRefusal(
+// Security and privacy: a password comes only from the user's saved logins (the local vault),
+// never from the AI, and Waymark never types into a field it couldn't check first. A one-time
+// code can't be saved ahead of time, so the user still enters that themselves.
+async function resolveSecretTyping(
+  tabId: number,
   described: DescribedElement | undefined,
-): Pick<ActionStepResult, "error" | "handoff"> | null {
+): Promise<SecretTyping> {
   if (!described) {
-    return { error: "Waymark couldn't check this field, so it didn't type into it." };
+    return {
+      kind: "refuse",
+      result: { error: "Waymark couldn't check this field, so it didn't type into it." },
+    };
   }
 
-  return described.secret ? secretRefusals[described.secret] : null;
+  if (described.secret === "code") {
+    return {
+      kind: "refuse",
+      result: { error: "Waymark never types security codes.", handoff: "code" },
+    };
+  }
+
+  if (described.secret === "password") {
+    const password = await tabPassword(tabId);
+
+    if (password === null) {
+      return {
+        kind: "refuse",
+        result: { error: "No saved login for this site.", handoff: "sign_in" },
+      };
+    }
+
+    return { kind: "fill", password };
+  }
+
+  return { kind: "normal" };
+}
+
+async function tabPassword(tabId: number): Promise<string | null> {
+  const tab = await browser.tabs.get(tabId);
+
+  return getPasswordForUrl(tab.url ?? "");
 }
 
 function fromResult(result: Result<{ label: string }>, via: InputMethod): ActionStepResult {

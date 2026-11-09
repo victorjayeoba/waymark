@@ -10,6 +10,8 @@ const maxHeadings = 15;
 const maxNameLength = 80;
 const maxHrefLength = 60;
 const maxOptions = 8;
+const maxMessages = 5;
+const maxMessageLength = 120;
 
 const interactiveSelector = [
   "a[href]",
@@ -45,6 +47,7 @@ const containerSelector = "a[href], button, [role=button], [role=link]";
 const headingSelector =
   "h1, h2, h3, [role=heading][aria-level='1'], [role=heading][aria-level='2']";
 const groupSelector = "[role=radiogroup], [role=group], [role=listbox], [role=tablist]";
+const messageSelector = "[role=alert], [role=status], [aria-live=assertive], [aria-live=polite]";
 
 export function collectInteractive(doc: Document = document): Element[] {
   const visible = queryAllDeep(doc, interactiveSelector).filter(
@@ -68,6 +71,7 @@ export function buildSnapshot(doc: Document = document): SnapshotResult {
       url: doc.location.href,
       title: doc.title,
       headings: collectHeadings(doc),
+      messages: collectMessages(doc),
       elements: elements.map((element, index) => describeElement(element, index)),
       omitted: ordered.length - elements.length,
     },
@@ -79,6 +83,10 @@ export function formatSnapshot(snapshot: Snapshot): string {
 
   if (snapshot.headings.length > 0) {
     lines.push("Headings:", ...snapshot.headings.map((heading) => `  ${heading}`));
+  }
+
+  if (snapshot.messages && snapshot.messages.length > 0) {
+    lines.push("Messages:", ...snapshot.messages.map((message) => `  ${message}`));
   }
 
   lines.push("Elements:", ...snapshot.elements);
@@ -351,6 +359,12 @@ function detailsOf(element: Element, role: string, name: string): string[] {
     details.push("current");
   }
 
+  const error = fieldError(element);
+
+  if (error !== null) {
+    details.push(error === "" ? "invalid" : `invalid=${JSON.stringify(error)}`);
+  }
+
   if (isDisabled(element)) {
     details.push("disabled");
   }
@@ -368,6 +382,34 @@ function detailsOf(element: Element, role: string, name: string): string[] {
   }
 
   return details;
+}
+
+function fieldError(element: Element): string | null {
+  if (element.getAttribute("aria-invalid") !== "true") {
+    return null;
+  }
+
+  const ids = [element.getAttribute("aria-errormessage"), element.getAttribute("aria-describedby")]
+    .join(" ")
+    .split(/\s+/)
+    .filter((id) => id !== "" && id !== "null");
+  const text = ids
+    .map((id) => element.ownerDocument.getElementById(id))
+    .filter((described): described is HTMLElement => described !== null && isVisible(described))
+    .map((described) => cleanText(described.textContent))
+    .filter((described) => described !== "")
+    .join(" ");
+
+  return truncate(text, maxMessageLength);
+}
+
+function collectMessages(doc: Document): string[] {
+  const texts = queryAllDeep(doc, messageSelector)
+    .filter(isVisible)
+    .map((element) => truncate(cleanText(element.textContent), maxMessageLength))
+    .filter((text) => text !== "");
+
+  return [...new Set(texts)].slice(0, maxMessages);
 }
 
 function selectDetails(select: HTMLSelectElement): string[] {

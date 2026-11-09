@@ -1,22 +1,36 @@
 import { useRef, useState } from "react";
 import { browser } from "#imports";
-import { type ConfirmRequest, type Progress, runTask } from "@/lib/engine/agent";
+import { type ConfirmRequest, type Progress, runTask, withoutAi } from "@/lib/engine/agent";
+import { fillKnownBlanks } from "@/lib/memory/route-builder";
 import { parseCommands } from "@/lib/browser/commands";
 import { requestFromPage } from "@/lib/messages";
 import { formatSnapshot } from "@/lib/dom/page";
 import { domainOf, saveRun } from "@/lib/memory/routes";
-import { loadSettings } from "@/lib/ai/settings";
+import { fullAccessItem, loadSettings } from "@/lib/ai/settings";
 import type {
   ActionReport,
   Answer,
+  ChosenRoute,
+  ClaudeCall,
+  ClaudeReply,
   PageAction,
   Question,
   Result,
+  Route,
   Run,
+  RunLog,
   RunStep,
   TaskResult,
 } from "@/lib/types";
 import { createAgentDeps, releaseTab } from "@/lib/engine/agent-deps";
+import {
+  callSession,
+  type ClaudeSession,
+  type SessionReply,
+  startSession,
+  stopSession,
+  toClaudeReply,
+} from "@/lib/engine/claude";
 
 export type ChatState = ReturnType<typeof useChat>;
 
@@ -42,6 +56,14 @@ type RunOutcome = {
   error?: string;
 };
 
+type ClaudeRun = {
+  session: ClaudeSession;
+  runId: string;
+  tabId: number;
+  domain: string;
+  startedAt: number;
+};
+
 export function useChat() {
   const [runs, setRuns] = useState<Run[]>([]);
   const [pendingConfirm, setPendingConfirm] = useState<PendingConfirm | null>(null);
@@ -49,6 +71,7 @@ export function useChat() {
   const activeRunId = useRef<string | null>(null);
   const confirmRef = useRef<PendingConfirm | null>(null);
   const questionRef = useRef<PendingQuestion | null>(null);
+  const claudeRun = useRef<ClaudeRun | null>(null);
   const isRunning = runs.some((run) => run.status === "running");
 
   function updateRun(id: string, change: (run: Run) => Run) {
@@ -71,6 +94,26 @@ export function useChat() {
     return activeRunId.current === id;
   }
 
+  function runProgress(id: string): Progress {
+    return {
+      start: (label) => {
+        const step = createStep(label, "running");
+
+        updateRun(id, (run) => ({ ...run, steps: [...run.steps, step] }));
+
+        return step.id;
+      },
+      end: (stepId, status, label) => {
+        updateRun(id, (run) => ({
+          ...run,
+          steps: run.steps.map((step) =>
+            step.id === stepId ? { ...step, status, label: label ?? step.label } : step,
+          ),
+        }));
+      },
+    };
+  }
+
   async function execute(request: string, work: () => Promise<Result<RunOutcome>>) {
     const id = beginRun(request, [createStep("Reading the page", "running")]);
     const result = await work();
@@ -88,12 +131,13 @@ export function useChat() {
     }
   }
 
-  async function runAgent(task: string) {
+  async function runAgent(task: string, chosen?: ChosenRoute) {
     const id = beginRun(task, []);
     const settings = await loadSettings();
     const [tab] = await browser.tabs.query({ active: true, lastFocusedWindow: true });
+    const aiReady = settings.apiKey.trim() !== "" && settings.model.trim() !== "";
 
-    if (settings.apiKey.trim() === "" || settings.model.trim() === "") {
+    if (!aiReady && !chosen) {
       activeRunId.current = null;
       updateRun(id, (run) => failRun(run, "Set up your AI provider in Settings first."));
       return;
@@ -108,29 +152,13 @@ export function useChat() {
     const tabId = tab.id;
     const domain = domainOf(tab.url ?? "");
     const startedAt = Date.now();
-    const progress: Progress = {
-      start: (label) => {
-        const step = createStep(label, "running");
-
-        updateRun(id, (run) => ({ ...run, steps: [...run.steps, step] }));
-
-        return step.id;
-      },
-      end: (stepId, status, label) => {
-        updateRun(id, (run) => ({
-          ...run,
-          steps: run.steps.map((step) =>
-            step.id === stepId ? { ...step, status, label: label ?? step.label } : step,
-          ),
-        }));
-      },
-    };
     const deps = createAgentDeps({
       tabId,
       domain,
       settings,
-      progress,
+      progress: runProgress(id),
       confirm: (request) => askToConfirm(request),
+      fullAccess: await fullAccessItem.getValue(),
       ask: (question) => askQuestion(question),
       shouldStop: () => !isCurrent(id),
     });
@@ -138,30 +166,12 @@ export function useChat() {
     let result: TaskResult;
 
     try {
-      result = await runTask(task, deps);
+      result = await runTask(task, aiReady ? deps : withoutAi(deps), chosen);
     } finally {
       await releaseTab(tabId);
     }
 
-    void saveRun({
-      id,
-      domain,
-      startedAt,
-      milliseconds: Date.now() - startedAt,
-      outcome: result.outcome,
-      replayed: result.replayed,
-      aiCalls: result.stats.aiCalls,
-      promptTokens: result.stats.promptTokens,
-      completionTokens: result.stats.completionTokens,
-      actions: result.stats.actions,
-      brokenSteps: result.stats.brokenSteps,
-      repairedSteps: result.stats.repairedSteps,
-      screenshots: result.stats.screenshots,
-      questionsAsked: result.stats.questionsAsked,
-      skippedSteps: result.stats.skippedSteps,
-      closedPopups: result.stats.closedPopups,
-      handoffs: result.stats.handoffs,
-    }).catch(() => undefined);
+    void saveRun(runLog(id, domain, startedAt, result)).catch(() => undefined);
 
     if (!isCurrent(id)) {
       return;
@@ -169,6 +179,108 @@ export function useChat() {
 
     activeRunId.current = null;
     updateRun(id, (run) => finishAgentRun(run, result));
+  }
+
+  async function handleClaudeCall(call: ClaudeCall): Promise<ClaudeReply> {
+    if (call.tool === "start_task") {
+      return startClaudeTask(call.args.task);
+    }
+
+    const active = claudeRun.current;
+
+    if (!active) {
+      return { text: "No task is running. Call start_task first.", isError: true };
+    }
+
+    return settleClaude(active, await callSession(active.session, call.tool, call.args));
+  }
+
+  async function startClaudeTask(value: unknown): Promise<ClaudeReply> {
+    const task = typeof value === "string" ? value.trim() : "";
+
+    if (task === "") {
+      return { text: "Give the task in plain words.", isError: true };
+    }
+
+    if (activeRunId.current !== null && activeRunId.current !== claudeRun.current?.runId) {
+      return {
+        text: "Waymark is busy with another task in its side panel. Try again when it has finished.",
+        isError: true,
+      };
+    }
+
+    endClaude("Claude started a new task.");
+
+    const [tab] = await browser.tabs.query({ active: true, lastFocusedWindow: true });
+
+    if (tab?.id === undefined) {
+      return { text: "No browser tab is open in Chrome.", isError: true };
+    }
+
+    const id = beginRun(task, []);
+    const domain = domainOf(tab.url ?? "");
+    const deps = createAgentDeps({
+      tabId: tab.id,
+      domain,
+      settings: await loadSettings(),
+      progress: runProgress(id),
+      confirm: (request) => askToConfirm(request),
+      fullAccess: await fullAccessItem.getValue(),
+      ask: (question) => askQuestion(question),
+      shouldStop: () => !isCurrent(id),
+    });
+    const startedAt = Date.now();
+    const { session, reply } = await startSession(task, deps);
+    const active: ClaudeRun = { session, runId: id, tabId: tab.id, domain, startedAt };
+
+    claudeRun.current = active;
+
+    return settleClaude(active, reply);
+  }
+
+  async function settleClaude(active: ClaudeRun, reply: SessionReply): Promise<ClaudeReply> {
+    if (reply.ended) {
+      await finishClaudeRun(active, reply.ended);
+    }
+
+    return toClaudeReply(reply);
+  }
+
+  function endClaude(summary: string) {
+    const active = claudeRun.current;
+    const result = active ? stopSession(active.session, summary) : undefined;
+
+    if (active && result) {
+      void finishClaudeRun(active, result);
+    }
+  }
+
+  function disconnectClaude() {
+    const active = claudeRun.current;
+
+    if (!active || active.session.ended) {
+      return;
+    }
+
+    if (isCurrent(active.runId)) {
+      confirmRef.current?.answer(false);
+      questionRef.current?.answer({ kind: "stop" });
+    }
+
+    endClaude("Claude disconnected, so Waymark stopped the task.");
+  }
+
+  async function finishClaudeRun(active: ClaudeRun, result: TaskResult) {
+    if (isCurrent(active.runId)) {
+      activeRunId.current = null;
+      updateRun(active.runId, (run) => finishAgentRun(run, result));
+    }
+
+    await releaseTab(active.tabId);
+    void saveRun({
+      ...runLog(active.runId, active.domain, active.startedAt, result),
+      driver: "claude",
+    }).catch(() => undefined);
   }
 
   function askToConfirm(request: ConfirmRequest): Promise<boolean> {
@@ -217,11 +329,16 @@ export function useChat() {
     await execute("Read this page", readSnapshot);
   }
 
+  async function runRoute(route: Route, values: Record<string, string>) {
+    await runAgent(fillKnownBlanks(route.description, values), { route, values });
+  }
+
   function stop() {
     const id = activeRunId.current;
 
     confirmRef.current?.answer(false);
     questionRef.current?.answer({ kind: "stop" });
+    endClaude("Stopped by you.");
 
     if (!id) {
       return;
@@ -236,7 +353,31 @@ export function useChat() {
     setRuns([]);
   }
 
-  return { runs, isRunning, pendingConfirm, pendingQuestion, start, readPage, stop, reset };
+  return {
+    runs,
+    isRunning,
+    pendingConfirm,
+    pendingQuestion,
+    start,
+    readPage,
+    runRoute,
+    stop,
+    reset,
+    handleClaudeCall,
+    disconnectClaude,
+  };
+}
+
+function runLog(id: string, domain: string, startedAt: number, result: TaskResult): RunLog {
+  return {
+    id,
+    domain,
+    startedAt,
+    milliseconds: Date.now() - startedAt,
+    outcome: result.outcome,
+    replayed: result.replayed,
+    ...result.stats,
+  };
 }
 
 function finishAgentRun(run: Run, result: TaskResult): Run {
@@ -264,15 +405,7 @@ function finishAgentRun(run: Run, result: TaskResult): Run {
 }
 
 function routeNote(result: TaskResult): string | undefined {
-  if (result.replayed) {
-    return "Replayed your saved route instead of planning from scratch.";
-  }
-
-  if (result.routeSaved) {
-    return "Saved this route. Next time a task like this is much faster.";
-  }
-
-  return undefined;
+  return result.routeSaved ? "Route saved for next time" : undefined;
 }
 
 async function performActions(actions: PageAction[]): Promise<Result<RunOutcome>> {

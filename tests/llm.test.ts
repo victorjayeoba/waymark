@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { chatJson } from "../src/lib/ai/llm";
+import { askedWaitMilliseconds, chatJson, retryWaitMilliseconds } from "../src/lib/ai/llm";
 import type { Settings } from "../src/lib/types";
 
 const settings: Settings = {
@@ -30,6 +30,7 @@ function stubFetch(...responses: Response[]) {
 }
 
 afterEach(() => {
+  vi.useRealTimers();
   vi.unstubAllGlobals();
 });
 
@@ -95,5 +96,77 @@ describe("chatJson", () => {
       ok: false,
       error: "The API key was rejected. Invalid API Key",
     });
+  });
+});
+
+describe("waiting out rate limits", () => {
+  const ok = () =>
+    jsonResponse(200, {
+      choices: [{ message: { content: '{"status":"done"}' } }],
+      usage: { prompt_tokens: 900, completion_tokens: 40 },
+    });
+  const rateLimited = (headers: Record<string, string> = {}) =>
+    new Response(JSON.stringify({ error: { message: "Rate limit reached." } }), {
+      status: 429,
+      headers: { "Content-Type": "application/json", ...headers },
+    });
+
+  it("waits as long as the provider asks, tells the side panel, then retries", async () => {
+    vi.useFakeTimers();
+    stubFetch(rateLimited({ "retry-after": "3" }), ok());
+
+    const finished = vi.fn();
+    const onWait = vi.fn(() => finished);
+    const pending = chatJson(settings, messages, onWait);
+
+    await vi.runAllTimersAsync();
+
+    expect((await pending).ok).toBe(true);
+    expect(onWait).toHaveBeenCalledWith(3000);
+    expect(finished).toHaveBeenCalledTimes(1);
+  });
+
+  it("retries server errors too, and gives up after three retries", async () => {
+    vi.useFakeTimers();
+
+    const fetchMock = stubFetch(jsonResponse(503, {}), rateLimited(), rateLimited(), rateLimited());
+    const pending = chatJson(settings, messages);
+
+    await vi.runAllTimersAsync();
+
+    expect(await pending).toMatchObject({
+      ok: false,
+      error: expect.stringContaining("Rate limited"),
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(4);
+  });
+
+  it("reads how long to wait from the headers or from Groq's message", () => {
+    const none = new Headers();
+
+    expect(askedWaitMilliseconds(new Headers({ "retry-after": "2" }), "")).toBe(2000);
+    expect(askedWaitMilliseconds(new Headers({ "retry-after-ms": "250" }), "")).toBe(250);
+    expect(
+      askedWaitMilliseconds(
+        new Headers({ "retry-after": new Date(14_000).toUTCString() }),
+        "",
+        4000,
+      ),
+    ).toBe(10_000);
+    expect(askedWaitMilliseconds(none, "Please try again in 2.346s. Need more tokens?")).toBe(2346);
+    expect(askedWaitMilliseconds(none, "Please try again in 1m3.5s.")).toBe(63_500);
+    expect(askedWaitMilliseconds(none, "Please try again in 450ms.")).toBe(450);
+    expect(askedWaitMilliseconds(none, "Something else went wrong.")).toBeNull();
+  });
+
+  it("waits longer each time, never less than asked and never more than 30 seconds", () => {
+    const full = () => 1;
+
+    expect(retryWaitMilliseconds(null, 1, full)).toBe(2000);
+    expect(retryWaitMilliseconds(null, 2, full)).toBe(4000);
+    expect(retryWaitMilliseconds(null, 3, full)).toBe(8000);
+    expect(retryWaitMilliseconds(null, 1, () => 0)).toBe(1000);
+    expect(retryWaitMilliseconds(12_000, 1, full)).toBe(12_000);
+    expect(retryWaitMilliseconds(90_000, 1, full)).toBe(30_000);
   });
 });

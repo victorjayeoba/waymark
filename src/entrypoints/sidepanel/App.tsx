@@ -4,15 +4,28 @@ import { ConfirmDialog } from "@/components/chat/ConfirmDialog";
 import { Header } from "@/components/Header";
 import { MessageList } from "@/components/chat/MessageList";
 import { QuestionCard } from "@/components/chat/QuestionCard";
+import { SavedRoutes } from "@/components/routes/SavedRoutes";
 import { Settings } from "@/components/settings/Settings";
 import { useChat } from "@/hooks/useChat";
+import { useClaudeLink } from "@/hooks/useClaudeLink";
+import { useSettings } from "@/hooks/useSettings";
+import type { Route } from "@/lib/types";
 
-type View = "chat" | "settings";
+type View = "chat" | "settings" | "routes";
 
 export function App() {
   const [view, setView] = useState<View>("chat");
   const [draft, setDraft] = useState("");
   const chat = useChat();
+  const settings = useSettings();
+  const claudeStatus = useClaudeLink({
+    call: chat.handleClaudeCall,
+    disconnect: chat.disconnectClaude,
+  });
+  const aiReady = settings.apiKey !== "" && settings.model !== "";
+  const openRoutes = () => setView("routes");
+  const openSettings = () => setView("settings");
+  const readPage = () => void chat.readPage();
 
   function handleSubmit(text: string) {
     setDraft("");
@@ -24,22 +37,35 @@ export function App() {
     setDraft("");
   }
 
+  function handleRunRoute(route: Route, values: Record<string, string>) {
+    setView("chat");
+    void chat.runRoute(route, values);
+  }
+
   return (
     <div className="app">
       <Header
         view={view}
         canReset={chat.runs.length > 0}
         canReadPage={!chat.isRunning}
-        onReadPage={() => void chat.readPage()}
+        onReadPage={readPage}
         onNewChat={handleNewChat}
-        onOpenSettings={() => setView("settings")}
+        onOpenRoutes={openRoutes}
+        onOpenSettings={openSettings}
         onBack={() => setView("chat")}
       />
-      {view === "settings" ? (
-        <Settings />
-      ) : (
+      {view === "settings" ? <Settings claudeStatus={claudeStatus} /> : null}
+      {view === "routes" ? <SavedRoutes canRun={!chat.isRunning} onRun={handleRunRoute} /> : null}
+      {view === "chat" ? (
         <main className="chat">
-          <MessageList runs={chat.runs} onPickSuggestion={setDraft} />
+          <MessageList
+            runs={chat.runs}
+            needsSetup={!aiReady && claudeStatus !== "connected"}
+            onPick={setDraft}
+            onOpenRoutes={openRoutes}
+            onReadPage={readPage}
+            onOpenSettings={openSettings}
+          />
           {chat.pendingConfirm ? <ConfirmDialog pending={chat.pendingConfirm} /> : null}
           {chat.pendingQuestion ? <QuestionCard pending={chat.pendingQuestion} /> : null}
           <Composer
@@ -48,10 +74,11 @@ export function App() {
             onChange={setDraft}
             onSubmit={handleSubmit}
             onStop={chat.stop}
-            onOpenSettings={() => setView("settings")}
+            onOpenSettings={openSettings}
+            onOpenRoutes={openRoutes}
           />
         </main>
-      )}
+      ) : null}
     </div>
   );
 }

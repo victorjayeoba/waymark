@@ -1,5 +1,11 @@
 import { browser } from "#imports";
-import type { ContentRequest, ContentResponses, PanelRequest, PanelResponses } from "./types";
+import type {
+  ClaudeCall,
+  ContentRequest,
+  ContentResponses,
+  PanelRequest,
+  PanelResponses,
+} from "./types";
 
 const contentScriptFile = "/content-scripts/content.js";
 const contentRequestTypes = new Set([
@@ -16,7 +22,6 @@ const contentRequestTypes = new Set([
   "point",
   "choices",
   "close-control",
-  "human-check",
 ]);
 const panelRequestTypes = new Set([
   "snapshot",
@@ -28,7 +33,14 @@ const panelRequestTypes = new Set([
   "point",
   "choices",
   "close-control",
-  "human-check",
+]);
+const claudeTools = new Set([
+  "start_task",
+  "replay_route",
+  "read_page",
+  "look",
+  "act",
+  "finish_task",
 ]);
 
 export function isContentRequest(value: unknown): value is ContentRequest {
@@ -45,6 +57,33 @@ export function isPanelRequest(value: unknown): value is PanelRequest {
   }
 
   return panelRequestTypes.has(value.type);
+}
+
+export function parseClaudeCall(text: unknown): ClaudeCall | null {
+  if (typeof text !== "string") {
+    return null;
+  }
+
+  let value: unknown;
+
+  try {
+    value = JSON.parse(text);
+  } catch {
+    return null;
+  }
+
+  if (
+    !isObject(value) ||
+    value.type !== "call" ||
+    typeof value.id !== "string" ||
+    typeof value.tool !== "string" ||
+    !claudeTools.has(value.tool) ||
+    !isObject(value.args)
+  ) {
+    return null;
+  }
+
+  return value as ClaudeCall;
 }
 
 export async function requestFromPage<T extends PanelRequest>(

@@ -1,14 +1,13 @@
 import { useEffect, useRef } from "react";
 import type { Run } from "@/lib/types";
-import { EmptyState } from "./EmptyState";
+import { EmptyState, type EmptyStateProps } from "./EmptyState";
 import { RunCard } from "./RunCard";
 
-type MessageListProps = {
+type MessageListProps = EmptyStateProps & {
   runs: Run[];
-  onPickSuggestion: (text: string) => void;
 };
 
-export function MessageList({ runs, onPickSuggestion }: MessageListProps) {
+export function MessageList({ runs, ...starters }: MessageListProps) {
   const listRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -22,7 +21,7 @@ export function MessageList({ runs, onPickSuggestion }: MessageListProps) {
   if (runs.length === 0) {
     return (
       <div className="messages">
-        <EmptyState onPick={onPickSuggestion} />
+        <EmptyState {...starters} />
       </div>
     );
   }

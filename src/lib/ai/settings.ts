@@ -14,6 +14,14 @@ export const settingsItem = storage.defineItem<Settings>("local:settings", {
   fallback: defaultSettings,
 });
 
+export const claudeAccessItem = storage.defineItem<boolean>("local:claudeAccess", {
+  fallback: false,
+});
+
+export const fullAccessItem = storage.defineItem<boolean>("local:fullAccess", {
+  fallback: false,
+});
+
 export function normalizeSettings(value: Partial<Settings> | null | undefined): Settings {
   const merged = { ...defaultSettings, ...value };
 

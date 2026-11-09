@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { classifyRisk, riskReason } from "../src/lib/engine/risk";
+import { classifyRisk, needsApproval, riskReason } from "../src/lib/engine/risk";
 
 const click = { kind: "click", index: 1 } as const;
 
@@ -111,6 +111,30 @@ describe("classifyRisk", () => {
     }
   });
 
+  it("flags changing who can see or own a repository or project", () => {
+    for (const line of [
+      '[1] button "Change visibility"',
+      '[1] button "Change repository visibility"',
+      '[1] button "Make public"',
+      '[1] button "Make this repository private"',
+      '[1] button "Transfer ownership"',
+      '[1] button "Archive this repository"',
+      '[1] button "Unarchive repository"',
+    ]) {
+      expect(classifyRisk(click, line, "safe"), line).toBe("consequential");
+    }
+
+    for (const line of [
+      '[1] link "Visibility" href="/settings"',
+      '[1] radio "Private" group="Visibility"',
+      '[1] link "Archived repositories" href="/archived"',
+    ]) {
+      expect(classifyRisk(click, line, "safe"), line).toBe("safe");
+    }
+
+    expect(riskReason('[1] button "Transfer ownership"')).toContain("who can see or own");
+  });
+
   it("keeps the keyword safety net even when the AI says safe", () => {
     expect(classifyRisk(click, '[4] button "Complete order"', "safe")).toBe("consequential");
   });
@@ -176,5 +200,38 @@ describe("riskReason", () => {
   it("falls back to a general reason when only the AI flagged the step", () => {
     expect(riskReason('[3] button "Continue"')).toContain("can't easily be undone");
     expect(riskReason(undefined)).toContain("can't easily be undone");
+  });
+});
+
+describe("full access", () => {
+  it("skips approval for risky steps but still asks before money", () => {
+    const risky = [
+      '[1] button "Delete this repository"',
+      '[1] button "Create repository"',
+      '[1] button "Send message"',
+      '[1] button "Redeploy"',
+    ];
+    const money = [
+      '[1] button "Pay $40.00"',
+      '[1] button "Proceed to checkout"',
+      '[1] button "Add a card"',
+      '[1] button "Add payment method"',
+      '[1] button "Upgrade to Pro"',
+    ];
+
+    for (const line of risky) {
+      expect(needsApproval(click, line, "consequential", true)).toBe(false);
+      expect(needsApproval(click, line, "consequential", false)).toBe(true);
+    }
+
+    for (const line of money) {
+      expect(classifyRisk(click, line, undefined)).toBe("consequential");
+      expect(needsApproval(click, line, "consequential", true)).toBe(true);
+    }
+  });
+
+  it("never asks about steps that aren't risky", () => {
+    expect(needsApproval(click, '[1] button "Search"', "safe", false)).toBe(false);
+    expect(needsApproval(click, '[1] button "Add to cart"', "reversible", true)).toBe(false);
   });
 });

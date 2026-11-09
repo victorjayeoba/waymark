@@ -24,7 +24,7 @@ export function RunCard({ run }: RunCardProps) {
         onClick={() => setOpen((current) => !current)}
       >
         <StatusLine run={run} />
-        <ChevronDown className={open ? "chevron open" : "chevron"} size={16} strokeWidth={1.75} />
+        <ChevronDown className={open ? "chevron open" : "chevron"} size={16} strokeWidth={1.5} />
       </button>
       {open ? (
         <ol className="steps">
@@ -36,7 +36,7 @@ export function RunCard({ run }: RunCardProps) {
       {run.reply ? <p className="reply">{run.reply}</p> : null}
       {run.note ? (
         <p className="route-note">
-          <Route size={14} strokeWidth={2} />
+          <Route size={12} strokeWidth={1.5} />
           {run.note}
         </p>
       ) : null}
@@ -53,7 +53,7 @@ function StatusLine({ run }: { run: Run }) {
   if (run.status === "running") {
     return (
       <span className="status running">
-        <LoaderCircle className="spin" size={16} strokeWidth={2} />
+        <LoaderCircle className="spin" size={16} strokeWidth={1.5} />
         Working… <span className="meta">{Math.floor(elapsed / 1000)}s</span>
       </span>
     );
@@ -62,7 +62,7 @@ function StatusLine({ run }: { run: Run }) {
   if (run.status === "done") {
     return (
       <span className="status">
-        <Check size={16} strokeWidth={2} />
+        <Check size={16} strokeWidth={1.5} />
         Done in {formatSeconds(elapsed)}
         <StatsMeta stats={run.stats} />
       </span>
@@ -72,7 +72,7 @@ function StatusLine({ run }: { run: Run }) {
   if (run.status === "stopped") {
     return (
       <span className="status muted">
-        <Square size={14} strokeWidth={2} />
+        <Square size={14} strokeWidth={1.5} />
         Stopped
         <StatsMeta stats={run.stats} />
       </span>
@@ -81,7 +81,7 @@ function StatusLine({ run }: { run: Run }) {
 
   return (
     <span className="status failed">
-      <X size={16} strokeWidth={2} />
+      <X size={16} strokeWidth={1.5} />
       Failed
       <StatsMeta stats={run.stats} />
     </span>
@@ -119,18 +119,18 @@ function StepItem({ step }: { step: RunStep }) {
 
 function StepIcon({ status }: { status: RunStep["status"] }) {
   if (status === "running") {
-    return <LoaderCircle className="step-icon spin" size={14} strokeWidth={2} />;
+    return <LoaderCircle className="step-icon spin" size={14} strokeWidth={1.5} />;
   }
 
   if (status === "done") {
-    return <Check className="step-icon" size={14} strokeWidth={2.25} />;
+    return <Check className="step-icon" size={14} strokeWidth={1.5} />;
   }
 
   if (status === "stopped") {
-    return <Minus className="step-icon" size={14} strokeWidth={2} />;
+    return <Minus className="step-icon" size={14} strokeWidth={1.5} />;
   }
 
-  return <X className="step-icon" size={14} strokeWidth={2.25} />;
+  return <X className="step-icon" size={14} strokeWidth={1.5} />;
 }
 
 function useNow(ticking: boolean): number {

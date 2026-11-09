@@ -1,0 +1,64 @@
+# waymark-mcp
+
+Lets Claude Code or Claude Desktop drive the Waymark extension in your own Chrome. Claude does the thinking on your Claude plan; Waymark reads the page, clicks and types with real input, asks you before anything risky, and saves the route so the next run of the same task replays without any planning.
+
+## Set up
+
+1. Install the helper's two dependencies:
+
+   ```bash
+   cd mcp
+   npm install
+   ```
+
+2. Add it to Claude.
+
+   Claude Code:
+
+   ```bash
+   claude mcp add waymark -- node /full/path/to/waymark/mcp/server.js
+   ```
+
+   Claude Desktop, in `claude_desktop_config.json`:
+
+   ```json
+   {
+     "mcpServers": {
+       "waymark": {
+         "command": "node",
+         "args": ["/full/path/to/waymark/mcp/server.js"]
+       }
+     }
+   }
+   ```
+
+3. In Chrome, open the Waymark side panel, go to **Settings** and turn on **Let Claude use Waymark**. It says **Connected to Claude** once Claude has started the helper.
+
+Then ask Claude for a task on the tab you have open, for example "create a GitHub repository called mio".
+
+## Tools
+
+| Tool           | What it does                                                                                              |
+| -------------- | --------------------------------------------------------------------------------------------------------- |
+| `start_task`   | Starts a task on the open tab. Returns the saved routes for the site and the current page.                |
+| `replay_route` | Replays a saved route with values for its blanks. No planning; Waymark checks the result.                 |
+| `read_page`    | The page as numbered elements, headings and messages, the same summary Waymark's own AI gets.             |
+| `look`         | A screenshot of the page, with an optional wait. Lets Claude see what has no element number.              |
+| `act`          | Clicks, types, selects, presses keys, scrolls, opens a URL, or clicks a point, then returns the new page. |
+| `finish_task`  | Checks the result on the page and, if it passes, saves the steps as a route with blanks.                  |
+
+## Security checks (Cloudflare, "verify you are human")
+
+Because Waymark runs in your real Chrome, these often clear on their own. Claude can call `look` with a few seconds' wait to let the check settle and see it, and click a plain "I'm a human" checkbox by position. Waymark never solves picture puzzles — if a challenge opens, Claude asks you to finish it in the tab and waits.
+
+## Safety
+
+- Consequential steps (paying, sending, deleting, deploying, creating keys, changing access) wait for **your** OK in the side panel. Waymark checks the words on the element itself, so it asks even when Claude marks a step safe. Claude has no way to approve for you.
+- Passwords: Waymark types a password only from your saved logins (Settings → Saved logins), which stay in your browser and never reach the AI. If there's no saved login for the site, it hands off so you sign in. One-time / 2FA codes are always yours to enter. Payment is never automated.
+- Saved routes keep no typed text, passwords, cookies or page content.
+- The helper listens only on `127.0.0.1:47621` and only accepts a connection from an extension page, so a website can't pose as the side panel. The connection is off until you turn it on in Settings.
+
+## Limits
+
+- The side panel has to be open while Claude works, since that is where steps show and approvals happen.
+- One helper at a time. A second Claude window gets a clear error until the first one closes.

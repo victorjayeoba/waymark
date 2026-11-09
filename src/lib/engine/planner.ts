@@ -10,7 +10,7 @@ import {
   type RepairChoice,
   type RepairInput,
 } from "./prompts";
-import type { Plan, Route, RouteMatch, Settings, Usage } from "../types";
+import type { Plan, Route, RouteMatch, Settings, Usage, WaitNotice } from "../types";
 
 export type PlanReply =
   | { kind: "plan"; plan: Plan; usage: Usage }
@@ -23,9 +23,13 @@ export type MatchReply =
 export type RepairReply =
   { kind: "repair"; choice: RepairChoice; usage: Usage } | { kind: "error"; error: string };
 
-export async function planNextStep(settings: Settings, input: PlanInput): Promise<PlanReply> {
+export async function planNextStep(
+  settings: Settings,
+  input: PlanInput,
+  onWait?: WaitNotice,
+): Promise<PlanReply> {
   const model = input.screenshot ? settings.visionModel : settings.model;
-  const reply = await chatJson({ ...settings, model }, buildPlanMessages(input));
+  const reply = await chatJson({ ...settings, model }, buildPlanMessages(input), onWait);
 
   if (!reply.ok) {
     return { kind: "error", error: reply.error };
@@ -44,8 +48,9 @@ export async function matchRoute(
   settings: Settings,
   task: string,
   routes: Route[],
+  onWait?: WaitNotice,
 ): Promise<MatchReply> {
-  const reply = await chatJson(settings, buildMatchMessages(task, routes));
+  const reply = await chatJson(settings, buildMatchMessages(task, routes), onWait);
 
   if (!reply.ok) {
     return { kind: "error", error: reply.error };
@@ -56,8 +61,12 @@ export async function matchRoute(
   return { kind: "match", match: match.ok ? match.data : null, usage: reply.data.usage };
 }
 
-export async function repairStep(settings: Settings, input: RepairInput): Promise<RepairReply> {
-  const reply = await chatJson(settings, buildRepairMessages(input));
+export async function repairStep(
+  settings: Settings,
+  input: RepairInput,
+  onWait?: WaitNotice,
+): Promise<RepairReply> {
+  const reply = await chatJson(settings, buildRepairMessages(input), onWait);
 
   if (!reply.ok) {
     return { kind: "error", error: reply.error };

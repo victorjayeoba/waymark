@@ -3,7 +3,10 @@ import { Check, ChevronDown, LoaderCircle, TriangleAlert, X } from "lucide-react
 import { type ConnectionCheck, testConnection } from "@/lib/ai/llm";
 import { type Provider, providerById, providerForKey, providers } from "@/lib/ai/providers";
 import { defaultSettings, loadSettings, settingsItem } from "@/lib/ai/settings";
-import type { ProviderId, Settings as SettingsValues } from "@/lib/types";
+import type { ClaudeLinkStatus, ProviderId, Settings as SettingsValues } from "@/lib/types";
+import { ClaudeAccess } from "./ClaudeAccess";
+import { Logins } from "./Logins";
+import { Permissions } from "./Permissions";
 
 type TestState =
   | { kind: "idle" }
@@ -13,7 +16,11 @@ type TestState =
 
 type TextField = "baseUrl" | "apiKey" | "model" | "visionModel";
 
-export function Settings() {
+type SettingsProps = {
+  claudeStatus: ClaudeLinkStatus;
+};
+
+export function Settings({ claudeStatus }: SettingsProps) {
   const [values, setValues] = useState<SettingsValues>(defaultSettings);
   const [saved, setSaved] = useState(false);
   const [test, setTest] = useState<TestState>({ kind: "idle" });
@@ -74,10 +81,7 @@ export function Settings() {
       <form className="settings-card" onSubmit={handleSubmit}>
         <div className="settings-intro">
           <h2 className="settings-heading">AI provider</h2>
-          <p className="settings-text">
-            Waymark uses your own AI key. It stays in this browser and is only sent to your
-            provider.
-          </p>
+          <p className="settings-text">Your own key. It stays in this browser.</p>
         </div>
         <label className="field">
           <span className="field-label">Provider</span>
@@ -93,20 +97,21 @@ export function Settings() {
                 </option>
               ))}
             </select>
-            <ChevronDown className="select-icon" size={16} strokeWidth={1.75} />
+            <ChevronDown className="select-icon" size={16} strokeWidth={1.5} />
           </div>
         </label>
-        <Field
-          label="API base URL"
-          hint={isCustom ? "Any OpenAI-compatible endpoint." : `Set by ${provider.label}.`}
-          value={values.baseUrl}
-          readOnly={!isCustom}
-          onChange={(value) => update("baseUrl", value)}
-        />
+        {isCustom ? (
+          <Field
+            label="API base URL"
+            hint="Any OpenAI-compatible endpoint."
+            value={values.baseUrl}
+            onChange={(value) => update("baseUrl", value)}
+          />
+        ) : null}
         <div className="field-group">
           <Field
             label="API key"
-            hint="Stored only in this browser."
+            hint={isCustom ? "Only sent to your endpoint." : `Only sent to ${provider.label}.`}
             type="password"
             value={values.apiKey}
             onChange={(value) => update("apiKey", value)}
@@ -126,7 +131,7 @@ export function Settings() {
         />
         <Field
           label="Vision model (optional)"
-          hint={`${provider.visionHint} Only used as a last resort, when a page can't be read from its structure. Waymark then sends a screenshot of the visible page to this model. Leave empty to never send screenshots.`}
+          hint={`${provider.visionHint} Last resort: gets a screenshot when a page can't be read. Empty means never.`}
           value={values.visionModel}
           onChange={(value) => update("visionModel", value)}
         />
@@ -142,7 +147,7 @@ export function Settings() {
           </button>
           {saved ? (
             <span className="saved">
-              <Check size={14} strokeWidth={2.25} />
+              <Check size={14} strokeWidth={1.5} />
               Saved
             </span>
           ) : null}
@@ -151,6 +156,9 @@ export function Settings() {
           </button>
         </div>
       </form>
+      <Permissions />
+      <Logins />
+      <ClaudeAccess status={claudeStatus} />
     </main>
   );
 }
@@ -177,7 +185,7 @@ type KeyMismatchProps = {
 function KeyMismatch({ keyProvider, onSwitch }: KeyMismatchProps) {
   return (
     <div className="key-mismatch">
-      <TriangleAlert size={14} strokeWidth={2} />
+      <TriangleAlert size={14} strokeWidth={1.5} />
       <span>This key looks like it's from {keyProvider.label}.</span>
       <button type="button" className="link-button" onClick={onSwitch}>
         Switch to {keyProvider.label}
@@ -190,7 +198,7 @@ function ConnectionStatus({ test }: { test: TestState }) {
   if (test.kind === "testing") {
     return (
       <p className="connection testing">
-        <LoaderCircle className="spin" size={14} strokeWidth={2} />
+        <LoaderCircle className="spin" size={14} strokeWidth={1.5} />
         Testing connection…
       </p>
     );
@@ -199,7 +207,7 @@ function ConnectionStatus({ test }: { test: TestState }) {
   if (test.kind === "connected") {
     return (
       <p className="connection connected">
-        <Check size={14} strokeWidth={2.25} />
+        <Check size={14} strokeWidth={1.5} />
         Connected to {test.check.model} · {test.check.milliseconds} ms
       </p>
     );
@@ -208,7 +216,7 @@ function ConnectionStatus({ test }: { test: TestState }) {
   if (test.kind === "failed") {
     return (
       <p className="connection failed">
-        <X size={14} strokeWidth={2.25} />
+        <X size={14} strokeWidth={1.5} />
         {test.message}
       </p>
     );
@@ -222,19 +230,17 @@ type FieldProps = {
   hint: string;
   value: string;
   type?: "text" | "password";
-  readOnly?: boolean;
   onChange: (value: string) => void;
 };
 
-function Field({ label, hint, value, type = "text", readOnly = false, onChange }: FieldProps) {
+function Field({ label, hint, value, type = "text", onChange }: FieldProps) {
   return (
     <label className="field">
       <span className="field-label">{label}</span>
       <input
-        className={readOnly ? "field-input locked" : "field-input"}
+        className="field-input"
         type={type}
         value={value}
-        readOnly={readOnly}
         onChange={(event) => onChange(event.target.value)}
         spellCheck={false}
         autoComplete="off"

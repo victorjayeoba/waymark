@@ -1,6 +1,6 @@
 import type { AgentDeps, RunContext } from "./agent";
 import { handOff } from "./handoff";
-import { classifyRisk, confirmDescription, riskReason } from "./risk";
+import { classifyRisk, confirmDescription, needsApproval, riskReason } from "./risk";
 import { toPageAction } from "../memory/route-builder";
 import type { PlannedAction, RiskLevel, Snapshot } from "../types";
 
@@ -36,7 +36,7 @@ export async function runBatch(
       lastTypedLine = targetLine;
     }
 
-    if (risk !== "consequential") {
+    if (!needsApproval(action, targetLine, risk, context.deps.fullAccess)) {
       pending.push(action);
       pendingRisks.push(risk);
       continue;
@@ -116,6 +116,7 @@ async function perform(
         fingerprint: step.fingerprint,
         risk: risks[position] ?? "safe",
         ...(optional ? { optional } : {}),
+        ...(step.secret ? { secret: step.secret } : {}),
       });
     }
   }

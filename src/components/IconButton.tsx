@@ -17,7 +17,7 @@ export function IconButton({ label, icon: Icon, onClick, disabled = false }: Ico
       onClick={onClick}
       disabled={disabled}
     >
-      <Icon size={18} strokeWidth={1.75} />
+      <Icon size={20} strokeWidth={1.5} />
     </button>
   );
 }

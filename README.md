@@ -123,15 +123,15 @@ Measured in the browser check: the shop renames "Add to cart" to "Add to bag" an
 
 ## Guardrails
 
-| Rule                                     | How it is enforced                                                                                                                                                                                                                                                                  |
-| ---------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Consequential steps always ask first** | Paying, ordering, checking out, submitting, sending, deleting, cancelling, changing passwords. A keyword check in [`risk.ts`](src/lib/engine/risk.ts) runs on the element's real label even if the AI marked the step safe, so a fooled AI still can't click "Pay now" without you. |
-| **Routes never store your data**         | Typed text and request values become blanks (`{item}`), the start page is stored without its query, and nothing is stored if the address itself carries one of your values. See [`route-builder.ts`](src/lib/memory/route-builder.ts) and its tests.                                |
-| **Page text is data**                    | Every prompt says so; the AI only ever sees the short page summary, never raw HTML.                                                                                                                                                                                                 |
-| **Screenshots are opt-in**               | Tier 3 only runs if you set a vision model, only after the AI says it's stuck, at most 3 per run, and screenshots are never stored.                                                                                                                                                 |
-| **Verify, don't assume**                 | Success needs a passing done check on the page. Loops and repeats are capped (12 planning turns, 40 actions, 3 identical batches).                                                                                                                                                  |
-| **Every run is logged**                  | AI calls, tokens, time, actions, repaired steps and screenshots, stored locally in IndexedDB.                                                                                                                                                                                       |
-| **Real input, only while working**       | Clicks and typing go through `chrome.debugger` input events, attached only while a task runs, with a synthetic-event fallback.                                                                                                                                                      |
+| Rule                               | How it is enforced                                                                                                                                                                                                                                                                                                                                                           |
+| ---------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Consequential steps ask first**  | Paying, ordering, checking out, submitting, sending, deleting, cancelling, changing passwords. A keyword check in [`risk.ts`](src/lib/engine/risk.ts) runs on the element's real label even if the AI marked the step safe, so a fooled AI still can't click "Pay now" without you. Turn on **Full access** in Settings to skip these, except money steps, which always ask. |
+| **Routes never store your data**   | Typed text and request values become blanks (`{item}`), the start page is stored without its query, and nothing is stored if the address itself carries one of your values. See [`route-builder.ts`](src/lib/memory/route-builder.ts) and its tests.                                                                                                                         |
+| **Page text is data**              | Every prompt says so; the AI only ever sees the short page summary, never raw HTML.                                                                                                                                                                                                                                                                                          |
+| **Screenshots are opt-in**         | Tier 3 only runs if you set a vision model, only after the AI says it's stuck, at most 3 per run, and screenshots are never stored.                                                                                                                                                                                                                                          |
+| **Verify, don't assume**           | Success needs a passing done check on the page. Loops and repeats are capped (12 planning turns, 40 actions, 3 identical batches).                                                                                                                                                                                                                                           |
+| **Every run is logged**            | AI calls, tokens, time, actions, repaired steps and screenshots, stored locally in IndexedDB.                                                                                                                                                                                                                                                                                |
+| **Real input, only while working** | Clicks and typing go through `chrome.debugger` input events, attached only while a task runs, with a synthetic-event fallback.                                                                                                                                                                                                                                               |
 
 ---
 
@@ -183,6 +183,7 @@ src/
     ├── engine/
     │   ├── agent.ts       # ★ the run: replay → plan → look, limits, verify
     │   ├── replay.ts      # ★ tier 0 + tier 2: match, start page, replay, repair
+    │   ├── claude.ts      # Claude drives: start, replay, act, finish, over MCP
     │   ├── prompts.ts     # MATCH, PLAN, REPAIR prompts and strict reply parsing
     │   ├── planner.ts     # prompt → AI → validated reply
     │   └── risk.ts        # the keyword safety net and confirm wording
@@ -191,6 +192,7 @@ src/
     ├── browser/           # chrome.debugger input, action runner, screenshots
     └── memory/            # IndexedDB routes and runs, route builder (blanks, privacy)
 tests/                     # unit tests + HTML fixtures, including the test shop
+mcp/                       # waymark-mcp: lets Claude Code or Claude Desktop drive Waymark
 brand/                     # logo, icons, README screenshots
 ```
 
@@ -215,7 +217,7 @@ npm run build
 
 1. Open `chrome://extensions` and turn on **Developer mode**.
 2. Click **Load unpacked** and pick `.output/chrome-mv3`.
-3. Click the Waymark icon to open the side panel, then open **Settings**.
+3. Click the Waymark icon to open the side panel, then open the menu (☰) and pick **Settings**.
 4. Pick a provider, paste your key, enter a model and press **Test connection**.
 
 Optional: add a **vision model** to allow tier 3 screenshots. Leave it empty and Waymark never sends a screenshot.
@@ -223,6 +225,12 @@ Optional: add a **vision model** to allow tier 3 screenshots. Leave it empty and
 ### First run
 
 Open a website, describe the task in the side panel ("search for a red dress and add size M to my cart") and watch the steps. Chrome shows a "started debugging this browser" bar while Waymark acts; that is the real input. Run the same kind of request again and it replays.
+
+Or open **Saved routes** from the menu (or tap the site name at the top), fill in a route's blanks and press **Run**. That replays it with no AI call at all, so it works even without an AI key.
+
+### Use it from Claude
+
+Claude Code or Claude Desktop can drive Waymark through the [`waymark-mcp`](mcp/README.md) helper, so Claude does the planning on your Claude plan and no AI key is needed. Waymark still runs every step, asks you before risky ones in the side panel and saves the route, so the next run replays it without planning. Set-up takes three steps, in [mcp/README.md](mcp/README.md).
 
 ### Develop
 

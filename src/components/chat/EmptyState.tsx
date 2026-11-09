@@ -1,33 +1,56 @@
-const suggestions = ["Find the account settings", "Search this site for…", "Open the help page"];
+import { KeyRound, type LucideIcon, Route, ScanText, Search } from "lucide-react";
+import markUrl from "~~/brand/svg/waymark-mark.svg";
 
-type EmptyStateProps = {
+export type EmptyStateProps = {
+  needsSetup: boolean;
   onPick: (text: string) => void;
+  onOpenRoutes: () => void;
+  onReadPage: () => void;
+  onOpenSettings: () => void;
 };
 
-export function EmptyState({ onPick }: EmptyStateProps) {
+type Starter = {
+  label: string;
+  icon: LucideIcon;
+  onSelect: () => void;
+  accent?: boolean;
+};
+
+const accountSettings = "Find the account settings";
+
+export function EmptyState({
+  needsSetup,
+  onPick,
+  onOpenRoutes,
+  onReadPage,
+  onOpenSettings,
+}: EmptyStateProps) {
+  const setup: Starter[] = needsSetup
+    ? [{ label: "Set up AI", icon: KeyRound, onSelect: onOpenSettings, accent: true }]
+    : [];
+  const starters: Starter[] = [
+    ...setup,
+    { label: "Run a saved route", icon: Route, onSelect: onOpenRoutes },
+    { label: "Read this page", icon: ScanText, onSelect: onReadPage },
+    { label: accountSettings, icon: Search, onSelect: () => onPick(accountSettings) },
+  ];
+
   return (
     <div className="empty">
-      <p className="empty-title">
-        The web, <span className="accent">remembered.</span>
-      </p>
-      <p className="empty-text">Tell Waymark what to do on this page.</p>
-      <div className="suggestions">
-        {suggestions.map((suggestion) => (
+      <img className="empty-mark" src={markUrl} alt="Waymark" />
+      <div className="starters">
+        {starters.map((starter) => (
           <button
-            key={suggestion}
+            key={starter.label}
             type="button"
-            className="suggestion"
-            onClick={() => onPick(suggestion)}
+            className={starter.accent ? "starter accent" : "starter"}
+            onClick={starter.onSelect}
           >
-            {suggestion}
+            <starter.icon size={20} strokeWidth={1.5} />
+            {starter.label}
           </button>
         ))}
       </div>
-      <p className="empty-hint">
-        Debug commands after reading the page: <code>click 3</code> · <code>type 5 shirt</code> ·{" "}
-        <code>select 7 M</code> · <code>press enter</code> · <code>scroll down</code> ·{" "}
-        <code>goto example.com</code>. Chain them with <code>;</code>
-      </p>
     </div>
   );
 }

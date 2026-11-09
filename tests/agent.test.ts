@@ -1,296 +1,17 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { maxPlanningTurns, maxScreenshots, runTask, withoutAi } from "../src/lib/engine/agent";
+import { waitForCheck } from "../src/lib/engine/replay";
+import type { Answer, Choice, RouteStep, Snapshot } from "../src/lib/types";
 import {
-  type AgentDeps,
-  type ConfirmRequest,
-  maxPlanningTurns,
-  maxScreenshots,
-  runTask,
-} from "../src/lib/engine/agent";
-import type { MatchReply, PlanReply } from "../src/lib/engine/planner";
-import type { PlanInput } from "../src/lib/engine/prompts";
-import type {
-  ActionReport,
-  Answer,
-  ActionStepResult,
-  Choice,
-  Fingerprint,
-  HumanCheck,
-  PageAction,
-  Plan,
-  Question,
-  Route,
-  RouteMatch,
-  RouteStep,
-  Snapshot,
-} from "../src/lib/types";
-
-const usage = { promptTokens: 1000, completionTokens: 100 };
-
-const shopPage: Snapshot = {
-  url: "https://shop.example/product",
-  title: "Red dress",
-  headings: ["Red dress"],
-  elements: [
-    '[0] textbox "Search"',
-    '[1] radio "M" checked=false group="Size"',
-    '[2] button "Add to cart"',
-    '[3] button "Proceed to checkout"',
-  ],
-  omitted: 0,
-};
-
-type Harness = {
-  deps: AgentDeps;
-  acted: PageAction[][];
-  confirmations: ConfirmRequest[];
-  steps: string[];
-  saved: Route[];
-  recorded: { id: string; succeeded: boolean }[];
-  planCalls: () => number;
-  repairCalls: () => number;
-  planInputs: PlanInput[];
-  questions: Question[];
-  targetWaits: (number | undefined)[];
-};
-
-type HarnessOptions = {
-  checkPasses?: boolean[];
-  approve?: boolean;
-  failAction?: string;
-  routes?: Route[];
-  match?: RouteMatch | null;
-  missingTargets?: string[];
-  repairChoice?: number;
-  canLook?: boolean;
-  pointLabel?: string;
-  snapshot?: Snapshot;
-  answers?: Answer[];
-  choices?: Choice[];
-  popup?: FakePopup;
-  closeControlNames?: string[];
-  humanChecks?: (HumanCheck | null)[];
-  secretFields?: Record<number, "sign_in" | "code">;
-};
-
-type FakePopup = {
-  opensAfterActs: number;
-  names: string[];
-  blocks: string[];
-  closeControl?: { index: number; label: string };
-};
-
-const elementNames = [
-  "Search",
-  "M",
-  "Add to cart",
-  "Proceed to checkout",
-  "Accept all",
-  "No thanks",
-];
-
-function plan(fields: Partial<Plan>): PlanReply {
-  return {
-    kind: "plan",
-    usage,
-    plan: { thought: "", status: "continue", actions: [], ...fields },
-  };
-}
-
-function fingerprintFor(index: number): Fingerprint {
-  return { role: index === 1 ? "radio" : "button", name: elementNames[index] ?? "", tag: "button" };
-}
-
-function harness(replies: PlanReply[], options: HarnessOptions = {}): Harness {
-  const acted: PageAction[][] = [];
-  const confirmations: ConfirmRequest[] = [];
-  const steps: string[] = [];
-  const saved: Route[] = [];
-  const recorded: { id: string; succeeded: boolean }[] = [];
-  const checks = [...(options.checkPasses ?? [true])];
-  let nextStep = 0;
-  let plans = 0;
-  let repairs = 0;
-  const planInputs: PlanInput[] = [];
-  const questions: Question[] = [];
-  const answers = [...(options.answers ?? [])];
-  const targetWaits: (number | undefined)[] = [];
-  const humanChecks = [...(options.humanChecks ?? [])];
-  const { popup } = options;
-  let acts = 0;
-  let popupOpen = false;
-  const closesPopup = (action: PageAction) =>
-    "index" in action &&
-    (popup?.names.includes(elementNames[action.index] ?? "") ||
-      action.index === popup?.closeControl?.index);
-
-  const deps: AgentDeps = {
-    domain: "shop.example",
-    snapshot: async () => ({ ok: true, data: options.snapshot ?? shopPage }),
-    plan: async (input) => {
-      plans += 1;
-      planInputs.push({ ...input, history: [...input.history] });
-      return replies.shift() ?? plan({ status: "stuck", summary: "out of replies" });
-    },
-    act: async (actions) => {
-      acted.push(actions);
-
-      const steps = actions.map((action): ActionStepResult => {
-        const name = "index" in action ? elementNames[action.index] : undefined;
-        const blocked = popupOpen && name !== undefined && (popup?.blocks.includes(name) ?? false);
-        const handoff = action.kind === "type" ? options.secretFields?.[action.index] : undefined;
-
-        if (popupOpen && closesPopup(action)) {
-          popupOpen = false;
-        }
-
-        if (handoff) {
-          return { label: "Type into a secret field", ok: false, via: "debugger", handoff };
-        }
-
-        return {
-          label: `did ${action.kind === "goto" ? action.url : action.kind}`,
-          ok: !blocked && action.kind !== options.failAction,
-          via: "debugger",
-          error: blocked || action.kind === options.failAction ? "covered by a popup" : undefined,
-          fingerprint: "index" in action ? fingerprintFor(action.index) : undefined,
-          closeControl: options.closeControlNames?.includes(name ?? "") ? true : undefined,
-          blocked: blocked ? true : undefined,
-        };
-      });
-      const refused = steps.findIndex((step) => step.handoff);
-      const report: ActionReport = { steps: refused === -1 ? steps : steps.slice(0, refused + 1) };
-
-      acts += 1;
-
-      if (popup && acts === popup.opensAfterActs) {
-        popupOpen = true;
-      }
-
-      return { ok: true, data: report };
-    },
-    check: async () => {
-      const passed = checks.shift() ?? false;
-
-      return { ok: true, data: { passed, detail: passed ? "found" : "not found" } };
-    },
-    confirm: async (request) => {
-      confirmations.push(request);
-      return options.approve ?? false;
-    },
-    ask: async (question) => {
-      questions.push(question);
-      return answers.shift() ?? { kind: "stop" };
-    },
-    choices: async () => ({ ok: true, data: options.choices ?? [] }),
-    closeControl: async () =>
-      popup?.closeControl
-        ? { ok: true, data: popup.closeControl }
-        : { ok: false, error: "No close button" },
-    humanCheck: async () => ({ ok: true, data: humanChecks.shift() ?? null }),
-    routes: async () => options.routes ?? [],
-    match: async (): Promise<MatchReply> => ({
-      kind: "match",
-      match: options.match ?? null,
-      usage,
-    }),
-    repair: async () => {
-      repairs += 1;
-
-      return {
-        kind: "repair",
-        usage,
-        choice: { index: options.repairChoice ?? null, reason: "nothing does the same job" },
-      };
-    },
-    target: async (fingerprint, waitMilliseconds) => {
-      targetWaits.push(waitMilliseconds);
-
-      if (popup?.names.includes(fingerprint.name) && !popupOpen) {
-        return { ok: false, error: `Couldn't find "${fingerprint.name}"` };
-      }
-
-      if (options.missingTargets?.includes(fingerprint.name)) {
-        return { ok: false, error: `Couldn't find "${fingerprint.name}"` };
-      }
-
-      const index = elementNames.indexOf(fingerprint.name);
-
-      return {
-        ok: true,
-        data: { index: index === -1 ? 0 : index, label: `button "${fingerprint.name}"` },
-      };
-    },
-    canLook: options.canLook ?? false,
-    screenshot: async () => ({
-      ok: true,
-      data: { dataUrl: "data:image/jpeg;base64,AAAA", width: 800, height: 600 },
-    }),
-    inspect: async () => ({ ok: true, data: { label: options.pointLabel ?? "canvas" } }),
-    saveRoute: async (route) => {
-      saved.push(route);
-    },
-    recordRoute: async (id, succeeded) => {
-      recorded.push({ id, succeeded });
-    },
-    newId: () => "new-route",
-    shouldStop: () => false,
-    progress: {
-      start: (label) => {
-        steps.push(label);
-        nextStep += 1;
-        return String(nextStep);
-      },
-      end: () => undefined,
-    },
-  };
-
-  return {
-    deps,
-    acted,
-    confirmations,
-    steps,
-    saved,
-    recorded,
-    planCalls: () => plans,
-    repairCalls: () => repairs,
-    planInputs,
-    questions,
-    targetWaits,
-  };
-}
-
-const sizeStep: RouteStep = {
-  action: { kind: "click", index: 0 },
-  fingerprint: { role: "radio", name: "{size}", tag: "button" },
-  risk: "safe",
-};
-
-const cartStep: RouteStep = {
-  action: { kind: "click", index: 0 },
-  fingerprint: { role: "button", name: "Add to cart", tag: "button" },
-  risk: "reversible",
-};
-
-const renamedCartStep: RouteStep = {
-  ...cartStep,
-  fingerprint: { role: "button", name: "Add to bag", tag: "button" },
-};
-
-function savedRoute(overrides: Partial<Route> = {}): Route {
-  return {
-    id: "route-1",
-    domain: "shop.example",
-    description: "Add size {size} to my cart",
-    blanks: ["size"],
-    steps: [sizeStep, cartStep],
-    done: { kind: "text_present", text: "Added to cart" },
-    stats: { runs: 1, successes: 1, failStreak: 0 },
-    stale: false,
-    createdAt: 0,
-    version: 1,
-    ...overrides,
-  };
-}
+  usage,
+  shopPage,
+  plan,
+  harness,
+  sizeStep,
+  cartStep,
+  renamedCartStep,
+  savedRoute,
+} from "./agent-harness";
 
 describe("runTask", () => {
   it("runs a batch, then finishes when the done check passes", async () => {
@@ -643,6 +364,22 @@ describe("runTask start page", () => {
     expect(acted).toEqual([
       [{ kind: "goto", url: "https://shop.example/" }],
       [{ kind: "click", index: 1 }],
+      [{ kind: "click", index: 2 }],
+    ]);
+  });
+
+  it("skips the start page when the route's first step opens a page anyway", async () => {
+    const openNew: RouteStep = {
+      action: { kind: "goto", url: "https://shop.example/new" },
+      risk: "safe",
+    };
+    const route = savedRoute({ startUrl: "https://shop.example/", steps: [openNew, cartStep] });
+    const { deps, acted } = harness([], { routes: [route], match });
+
+    await runTask("Add size M to my cart", deps);
+
+    expect(acted).toEqual([
+      [{ kind: "goto", url: "https://shop.example/new" }],
       [{ kind: "click", index: 2 }],
     ]);
   });
@@ -1106,7 +843,6 @@ describe("runTask with popups that come and go", () => {
 
 describe("runTask hands the page to the user", () => {
   const match = { routeId: "route-1", values: { size: "M" } };
-  const captcha: HumanCheck = { kind: "captcha", detail: "reCAPTCHA" };
   const proceed: Answer = { kind: "continue" };
   const done = plan({ status: "done", check: { kind: "text_present", text: "Added to cart" } });
   const passwordStep: RouteStep = {
@@ -1114,72 +850,6 @@ describe("runTask hands the page to the user", () => {
     fingerprint: { role: "textbox", name: "Search", tag: "input" },
     risk: "safe",
   };
-
-  it("waits for the user to solve a check before a replay step, then finishes", async () => {
-    const { deps, acted, questions } = harness([], {
-      routes: [savedRoute()],
-      match,
-      humanChecks: [captcha, null],
-      answers: [proceed],
-    });
-
-    const result = await runTask("Add size M to my cart", deps);
-
-    expect(result).toMatchObject({ outcome: "success", replayed: true });
-    expect(result.stats).toMatchObject({ aiCalls: 1, handoffs: 1, questionsAsked: 0 });
-    expect(questions[0]).toEqual({
-      text: "This site wants to check you're human.",
-      detail:
-        "Solve it in the page, then press Continue. Waymark never solves these checks itself.",
-      options: [],
-      continueLabel: "Continue",
-    });
-    expect(acted).toEqual([[{ kind: "click", index: 1 }], [{ kind: "click", index: 2 }]]);
-  });
-
-  it("shows the card again while the check is still there", async () => {
-    const { deps, questions } = harness([], {
-      routes: [savedRoute()],
-      match,
-      humanChecks: [captcha, captcha, null],
-      answers: [proceed, proceed],
-    });
-
-    const result = await runTask("Add size M to my cart", deps);
-
-    expect(result.outcome).toBe("success");
-    expect(questions).toHaveLength(2);
-    expect(result.stats.handoffs).toBe(2);
-  });
-
-  it("takes the user's word after two Continues for a check that stays on the page", async () => {
-    const { deps, questions } = harness([], {
-      routes: [savedRoute()],
-      match,
-      humanChecks: Array.from({ length: 6 }, () => captcha),
-      answers: [proceed, proceed],
-    });
-
-    const result = await runTask("Add size M to my cart", deps);
-
-    expect(result.outcome).toBe("success");
-    expect(questions).toHaveLength(2);
-  });
-
-  it("stops from the card without counting it against the route", async () => {
-    const { deps, acted, recorded } = harness([], {
-      routes: [savedRoute()],
-      match,
-      humanChecks: [captcha],
-      answers: [{ kind: "stop" }],
-    });
-
-    const result = await runTask("Add size M to my cart", deps);
-
-    expect(result.outcome).toBe("stopped");
-    expect(acted).toEqual([]);
-    expect(recorded).toEqual([]);
-  });
 
   it("lets the user sign in at a replay step that would type a password", async () => {
     const route = savedRoute({
@@ -1265,17 +935,110 @@ describe("runTask hands the page to the user", () => {
       "  The user entered the code themselves.",
     ]);
   });
+});
 
-  it("checks for a CAPTCHA before planning too, and counts every hand-off", async () => {
-    const { deps, planCalls } = harness(
-      [plan({ status: "handoff", handoff: "sign_in", summary: "Sign-in page." }), done],
-      { humanChecks: [captcha, null], answers: [proceed, proceed] },
+describe("runTask with a route the user picked", () => {
+  it("replays it with the user's values and no AI call at all", async () => {
+    const route = savedRoute();
+    const { deps, planCalls, recorded } = harness([]);
+    const result = await runTask("Add size M to my cart", deps, { route, values: { size: "M" } });
+
+    expect(result).toMatchObject({ outcome: "success", replayed: true });
+    expect(result.stats.aiCalls).toBe(0);
+    expect(planCalls()).toBe(0);
+    expect(recorded).toEqual([{ id: "route-1", succeeded: true }]);
+  });
+
+  it("stops with a clear reason when a step broke and no AI is set up", async () => {
+    const route = savedRoute({ steps: [sizeStep, renamedCartStep] });
+    const { deps, planCalls, repairCalls } = harness([], { missingTargets: ["Add to bag"] });
+    const result = await runTask("Add size M to my cart", withoutAi(deps), {
+      route,
+      values: { size: "M" },
+    });
+
+    expect(result.outcome).toBe("failed");
+    expect(result.summary).toContain("No AI is set up");
+    expect(result.stats.aiCalls).toBe(0);
+    expect(planCalls()).toBe(0);
+    expect(repairCalls()).toBe(0);
+  });
+});
+
+describe("waitForCheck", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("checks again for a while, because some sites finish a few seconds after the click", async () => {
+    vi.useFakeTimers();
+
+    const results = [false, false, true];
+    const run = vi.fn(async () => {
+      const passed = results.shift() ?? false;
+
+      return { ok: true as const, data: { passed, detail: passed ? "found" : "still on /new" } };
+    });
+    const pending = waitForCheck(run);
+
+    await vi.runAllTimersAsync();
+
+    expect(await pending).toEqual({ ok: true, data: { passed: true, detail: "found" } });
+    expect(run).toHaveBeenCalledTimes(3);
+  });
+
+  it("gives up with the last failure once the grace period is over", async () => {
+    vi.useFakeTimers();
+
+    const run = vi.fn(async () => ({
+      ok: true as const,
+      data: { passed: false, detail: "not found" },
+    }));
+    const pending = waitForCheck(run, 2000);
+
+    await vi.runAllTimersAsync();
+
+    expect(await pending).toEqual({ ok: true, data: { passed: false, detail: "not found" } });
+    expect(run.mock.calls.length).toBeGreaterThan(1);
+    expect(run.mock.calls.length).toBeLessThanOrEqual(6);
+  });
+});
+
+describe("runTask with full access", () => {
+  const repoPage: Snapshot = {
+    url: "https://github.com/new",
+    title: "Create a new repository",
+    headings: [],
+    elements: ['[0] button "Create repository"'],
+    omitted: 0,
+  };
+
+  it("does a risky step without asking", async () => {
+    const { deps, acted, confirmations } = harness(
+      [
+        plan({ actions: [{ kind: "click", index: 0, risk: "consequential" }] }),
+        plan({ status: "done", check: { kind: "text_present", text: "created" } }),
+      ],
+      { fullAccess: true, snapshot: repoPage },
     );
 
-    const result = await runTask("Add the dress to my cart", deps);
+    const result = await runTask("Create a repository", deps);
 
     expect(result.outcome).toBe("success");
-    expect(planCalls()).toBe(2);
-    expect(result.stats.handoffs).toBe(2);
+    expect(confirmations).toHaveLength(0);
+    expect(acted).toEqual([[{ kind: "click", index: 0 }]]);
+  });
+
+  it("still asks before spending money", async () => {
+    const { deps, acted, confirmations } = harness(
+      [plan({ actions: [{ kind: "click", index: 3, risk: "safe" }] })],
+      { fullAccess: true },
+    );
+
+    const result = await runTask("Buy the dress", deps);
+
+    expect(result.outcome).toBe("declined");
+    expect(confirmations).toHaveLength(1);
+    expect(acted).toHaveLength(0);
   });
 });

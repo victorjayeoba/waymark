@@ -4,6 +4,7 @@ import {
   blanksPickedOnPage,
   buildRoute,
   fillCheck,
+  fillKnownBlanks,
   fillStep,
   isStartPage,
   missingBlanks,
@@ -62,6 +63,31 @@ describe("buildRoute", () => {
       near: "Size",
     });
     expect(JSON.stringify(route)).not.toMatch(/red dress/i);
+  });
+
+  it("stores no value and no blank for a password field, so the route can be replayed safely", () => {
+    const route = build("Sign in to the shop", [
+      {
+        action: { kind: "type", index: 0, text: "me@shop.example", blank: "email" },
+        fingerprint: { role: "textbox", name: "Email", tag: "input" },
+        risk: "safe",
+      },
+      {
+        action: { kind: "type", index: 1, text: "hunter2secret" },
+        fingerprint: { role: "textbox", name: "Password", tag: "input" },
+        risk: "safe",
+        secret: "password",
+      },
+      {
+        action: { kind: "click", index: 2 },
+        fingerprint: { role: "button", name: "Sign in", tag: "button" },
+        risk: "reversible",
+      },
+    ]);
+
+    expect(route?.blanks).toEqual(["email"]);
+    expect(route?.steps[1]?.action).toEqual({ kind: "type", index: 1, text: "" });
+    expect(JSON.stringify(route)).not.toContain("hunter2secret");
   });
 
   it("gives unnamed typed text its own blank instead of storing it", () => {
@@ -278,5 +304,74 @@ describe("missing blanks", () => {
     expect(blankValueIn("{size}", "XL", "size")).toBe("XL");
     expect(blankValueIn("{item} in {size}", "Red dress in M", "size")).toBe("M");
     expect(blankValueIn("Size {size}", "Colour red", "size")).toBeNull();
+  });
+});
+
+describe("URL done checks", () => {
+  const repoName: RecordedStep = {
+    action: { kind: "type", index: 0, text: "waymark-test" },
+    fingerprint: { role: "textbox", name: "Repository name", tag: "input" },
+    risk: "safe",
+  };
+  const route = (pattern: string, steps: RecordedStep[] = [repoName]) =>
+    buildRoute({
+      id: "r1",
+      task: "Create a private repository called waymark-test",
+      domain: "github.com",
+      steps,
+      check: { kind: "url_matches", pattern },
+      now,
+    });
+
+  it("turns typed values in a URL check into blanks so they are never stored", () => {
+    const saved = route("/victorjayeoba/waymark-test");
+
+    expect(saved?.done).toEqual({ kind: "url_matches", pattern: "/victorjayeoba/{text1}" });
+    expect(JSON.stringify(saved)).not.toContain("waymark-test");
+  });
+
+  it("recognises the forms a value takes in a URL", () => {
+    const search: RecordedStep = {
+      action: { kind: "type", index: 0, text: "red dress", blank: "item" },
+      fingerprint: { role: "searchbox", name: "Search", tag: "input" },
+      risk: "safe",
+    };
+
+    expect(route("q=red%20dress", [search])?.done).toMatchObject({ pattern: "q={item}" });
+    expect(route("q=red\\+dress", [search])?.done).toMatchObject({ pattern: "q={item}" });
+    expect(route("/products/red-dress", [search])?.done).toMatchObject({
+      pattern: "/products/{item}",
+    });
+  });
+
+  it("does not save a route whose URL check would still hold a value", () => {
+    const search: RecordedStep = {
+      action: { kind: "type", index: 0, text: "red dress", blank: "item" },
+      fingerprint: { role: "searchbox", name: "Search", tag: "input" },
+      risk: "safe",
+    };
+
+    expect(route("/red/dress", [search])).toBeNull();
+  });
+
+  it("fills a URL check with any form of the new value, matched literally", () => {
+    const filled = fillCheck(
+      { kind: "url_matches", pattern: "/victorjayeoba/{text1}$" },
+      {
+        text1: "my.repo",
+      },
+    );
+    const pattern = filled.ok && filled.data.kind === "url_matches" ? filled.data.pattern : "";
+
+    expect(new RegExp(pattern, "i").test("https://github.com/victorjayeoba/my.repo")).toBe(true);
+    expect(new RegExp(pattern, "i").test("https://github.com/victorjayeoba/myXrepo")).toBe(false);
+  });
+});
+
+describe("fillKnownBlanks", () => {
+  it("fills the blanks it has values for and leaves the rest", () => {
+    expect(
+      fillKnownBlanks("Search for a {item} and add size {size} to my cart", { item: "red dress" }),
+    ).toBe("Search for a red dress and add size {size} to my cart");
   });
 });

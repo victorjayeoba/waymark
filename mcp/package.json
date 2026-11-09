@@ -1,0 +1,23 @@
+{
+  "name": "waymark-mcp",
+  "version": "0.1.0",
+  "description": "Lets Claude drive the Waymark browser extension through MCP.",
+  "license": "MIT",
+  "type": "module",
+  "bin": {
+    "waymark-mcp": "server.js"
+  },
+  "files": [
+    "server.js"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "start": "node server.js"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "ws": "^8.22.1"
+  }
+}

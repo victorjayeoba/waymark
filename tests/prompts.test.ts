@@ -318,7 +318,7 @@ describe("handing the page to the user", () => {
     expect(parsePlan(JSON.stringify({ status: "handoff" })).ok).toBe(false);
   });
 
-  it("tells the AI to hand off instead of typing secrets or solving checks", () => {
+  it("lets Waymark fill a saved password but keeps codes with the user", () => {
     const [system] = buildPlanMessages({
       task: "Sign in",
       history: [],
@@ -331,7 +331,8 @@ describe("handing the page to the user", () => {
       },
     });
 
-    expect(system?.content).toContain("Never type a password or a security code");
+    expect(system?.content).toContain("Waymark types the user's saved password itself");
+    expect(system?.content).toContain("never put a real password");
     expect(system?.content).toContain('"status": "handoff"');
   });
 });

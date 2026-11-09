@@ -1,5 +1,5 @@
 import type { RunContext } from "./agent";
-import type { HandoffKind, HumanCheck, Plan } from "../types";
+import type { HandoffKind, Plan } from "../types";
 
 type HandoffCopy = {
   text: string;
@@ -11,7 +11,7 @@ type HandoffCopy = {
 const copy: Record<HandoffKind, HandoffCopy> = {
   captcha: {
     text: "This site wants to check you're human.",
-    detail: "Solve it in the page, then press Continue. Waymark never solves these checks itself.",
+    detail: "Finish it on the page, then press Continue.",
     done: "You finished the check on the page",
     note: "The user solved the human check themselves.",
   },
@@ -28,27 +28,6 @@ const copy: Record<HandoffKind, HandoffCopy> = {
     note: "The user entered the code themselves.",
   },
 };
-const maxCardsPerCheck = 2;
-
-export async function waitForHuman(context: RunContext): Promise<boolean> {
-  let check = await openCheck(context);
-
-  for (let shown = 0; check; shown += 1) {
-    // A solved checkbox CAPTCHA stays on the page, so after asking twice Waymark takes the user's word.
-    if (shown === maxCardsPerCheck) {
-      context.solvedChecks.add(check.detail);
-      return true;
-    }
-
-    if (!(await handOff(context, "captcha"))) {
-      return false;
-    }
-
-    check = await openCheck(context);
-  }
-
-  return true;
-}
 
 export async function handOffPlan(context: RunContext, plan: Plan, turn: number): Promise<boolean> {
   context.history.push(
@@ -76,14 +55,4 @@ export async function handOff(context: RunContext, kind: HandoffKind): Promise<b
   history.push(`  ${note}`);
 
   return true;
-}
-
-async function openCheck(context: RunContext): Promise<HumanCheck | null> {
-  const check = await context.deps.humanCheck();
-
-  if (!check.ok || !check.data || context.solvedChecks.has(check.data.detail)) {
-    return null;
-  }
-
-  return check.data;
 }

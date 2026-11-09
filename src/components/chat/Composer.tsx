@@ -1,7 +1,9 @@
 import { type FormEvent, type KeyboardEvent, useLayoutEffect, useRef } from "react";
-import { ArrowUp, ChevronDown, Globe, Square } from "lucide-react";
-import { useActiveTab } from "@/hooks/useActiveTab";
+import { ArrowUp, Cpu, Plus, Route, ShieldOff, Square } from "lucide-react";
+import { Menu } from "@/components/Menu";
 import { useSettings } from "@/hooks/useSettings";
+import { useStoredFlag } from "@/hooks/useStoredFlag";
+import { fullAccessItem } from "@/lib/ai/settings";
 
 type ComposerProps = {
   value: string;
@@ -10,6 +12,7 @@ type ComposerProps = {
   onSubmit: (text: string) => void;
   onStop: () => void;
   onOpenSettings: () => void;
+  onOpenRoutes: () => void;
 };
 
 const maxTextareaHeight = 144;
@@ -21,10 +24,11 @@ export function Composer({
   onSubmit,
   onStop,
   onOpenSettings,
+  onOpenRoutes,
 }: ComposerProps) {
   const textareaRef = useRef<HTMLTextAreaElement>(null);
-  const activeTab = useActiveTab();
   const settings = useSettings();
+  const fullAccess = useStoredFlag(fullAccessItem);
   const aiReady = settings.apiKey !== "" && settings.model !== "";
   const canSend = value.trim() !== "" && !running;
 
@@ -61,53 +65,60 @@ export function Composer({
 
   return (
     <div className="composer-area">
-      {activeTab ? (
-        <div className="context-chip" title={activeTab.url}>
-          {activeTab.favIconUrl ? (
-            <img className="favicon" src={activeTab.favIconUrl} alt="" />
-          ) : (
-            <Globe size={14} strokeWidth={1.75} />
-          )}
-          <span className="context-title">{activeTab.title || activeTab.url || "New tab"}</span>
-        </div>
-      ) : null}
       <form className="composer" onSubmit={handleSubmit}>
+        <Menu
+          label="More"
+          trigger={<Plus size={20} strokeWidth={1.5} />}
+          triggerClassName="round-button plain"
+          placement="above"
+          items={[
+            {
+              label: aiReady ? settings.model : "Set up AI",
+              detail: aiReady ? "Model" : undefined,
+              icon: Cpu,
+              onSelect: onOpenSettings,
+            },
+            {
+              label: "Full access",
+              icon: ShieldOff,
+              checked: fullAccess,
+              onSelect: () => void fullAccessItem.setValue(!fullAccess),
+            },
+            { label: "Saved routes", icon: Route, onSelect: onOpenRoutes },
+          ]}
+        />
         <textarea
           ref={textareaRef}
           className="composer-input"
           value={value}
-          rows={2}
-          placeholder="What should Waymark do?"
+          rows={1}
+          placeholder="Ask Waymark"
+          aria-label="What should Waymark do?"
           onChange={(event) => onChange(event.target.value)}
           onKeyDown={handleKeyDown}
           autoFocus
         />
-        <div className="composer-toolbar">
+        {running ? (
           <button
             type="button"
-            className={aiReady ? "model-chip" : "model-chip setup"}
-            onClick={onOpenSettings}
+            className="round-button stop"
+            aria-label="Stop"
+            title="Stop"
+            onClick={onStop}
           >
-            {aiReady ? settings.model : "Set up AI"}
-            <ChevronDown size={14} strokeWidth={1.75} />
+            <Square size={13} strokeWidth={2} fill="currentColor" />
           </button>
-          {running ? (
-            <button type="button" className="stop-button" onClick={onStop}>
-              <Square size={12} strokeWidth={2.5} fill="currentColor" />
-              Stop
-            </button>
-          ) : (
-            <button
-              type="submit"
-              className="send-button"
-              aria-label="Send"
-              title="Send"
-              disabled={!canSend}
-            >
-              <ArrowUp size={18} strokeWidth={2.25} />
-            </button>
-          )}
-        </div>
+        ) : (
+          <button
+            type="submit"
+            className="round-button send"
+            aria-label="Send"
+            title="Send"
+            disabled={!canSend}
+          >
+            <ArrowUp size={18} strokeWidth={2} />
+          </button>
+        )}
       </form>
     </div>
   );

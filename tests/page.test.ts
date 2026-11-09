@@ -186,3 +186,28 @@ describe("snapshot limits", () => {
     expect(formatSnapshot(snapshot)).toContain("(250 more elements not shown)");
   });
 });
+
+describe("error and status messages", () => {
+  it("puts a field's error on its line and lists visible alerts", () => {
+    document.body.innerHTML = `
+      <label for="name">Repository name</label>
+      <input id="name" aria-invalid="true" aria-describedby="name-error" />
+      <span id="name-error">mio already exists in this account</span>
+      <div role="alert">Repository creation failed.</div>
+      <div role="status" hidden>Saved</div>
+      <div aria-live="polite"></div>
+    `;
+
+    const { snapshot } = buildSnapshot(document);
+
+    expect(snapshot.elements[0]).toContain('invalid="mio already exists in this account"');
+    expect(snapshot.messages).toEqual(["Repository creation failed."]);
+    expect(formatSnapshot(snapshot)).toContain("Messages:\n  Repository creation failed.");
+  });
+
+  it("marks an invalid field without a message as invalid", () => {
+    document.body.innerHTML = `<input aria-label="Email" aria-invalid="true" />`;
+
+    expect(buildSnapshot(document).snapshot.elements[0]).toMatch(/ invalid$/);
+  });
+});

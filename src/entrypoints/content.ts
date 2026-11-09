@@ -7,7 +7,7 @@ import {
   rememberElements,
   targetFingerprint,
 } from "@/lib/dom/elements";
-import { detectCheck, withSecret } from "@/lib/dom/handoff";
+import { withSecret } from "@/lib/dom/handoff";
 import { closeControlFor, inspectPoint, locate } from "@/lib/dom/locate";
 import { performSynthetic } from "@/lib/dom/synthetic";
 import { waitForSettle } from "@/lib/dom/wait";
@@ -61,10 +61,6 @@ async function handle(request: ContentRequest): Promise<unknown> {
 
   if (request.type === "describe") {
     return withSecret(describeElementAt(request.index), elementAt(request.index));
-  }
-
-  if (request.type === "human-check") {
-    return detectCheck(document);
   }
 
   if (request.type === "target") {

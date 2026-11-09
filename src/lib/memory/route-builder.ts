@@ -8,6 +8,7 @@ import type {
   RiskLevel,
   Route,
   RouteStep,
+  SecretKind,
 } from "../types";
 
 export type RecordedStep = {
@@ -15,6 +16,7 @@ export type RecordedStep = {
   fingerprint?: Fingerprint;
   risk: RiskLevel;
   optional?: boolean;
+  secret?: SecretKind;
 };
 
 export type BuildRouteInput = {
@@ -64,8 +66,10 @@ export function buildRoute(input: BuildRouteInput): Route | null {
     ...input.steps.map((step) => templateStep(step, values, nextUnnamed)),
   ];
   const steps = allSteps.slice(0, allSteps.findLastIndex((step) => !step.optional) + 1);
+  const done = templateCheck(input.check, values);
 
-  if (steps.length === 0) {
+  // A URL check that still holds a request value would store that value, so the route isn't saved.
+  if (steps.length === 0 || (done.kind === "url_matches" && leaksValue(done.pattern, values))) {
     return null;
   }
 
@@ -76,7 +80,7 @@ export function buildRoute(input: BuildRouteInput): Route | null {
     blanks: Object.keys(values),
     startUrl: input.startUrl ? startPageOf(input.startUrl, values) : undefined,
     steps,
-    done: templateCheck(input.check, values),
+    done,
     stats: { runs: 1, successes: 1, failStreak: 0, lastSuccess: input.now },
     stale: false,
     createdAt: input.now,
@@ -143,14 +147,7 @@ export function startPageOf(url: string, values: Values): string | undefined {
     return undefined;
   }
 
-  const path = ` ${plainWords(safeDecode(page.pathname))} `;
-  const leaksValue = Object.values(values).some((value) => {
-    const words = plainWords(value);
-
-    return words !== "" && path.includes(` ${words} `);
-  });
-
-  return leaksValue ? undefined : `${page.origin}${page.pathname}`;
+  return leaksValue(page.pathname, values) ? undefined : `${page.origin}${page.pathname}`;
 }
 
 export function isStartPage(url: string, startUrl: string): boolean {
@@ -183,7 +180,7 @@ export function fillCheck(check: Check, values: Values): Result<Check> {
       return { ok: true, data: { ...check, text: fillText(check.text, values) } };
     }
 
-    return { ok: true, data: { ...check, pattern: fillText(check.pattern, values) } };
+    return { ok: true, data: { ...check, pattern: fillUrlPattern(check.pattern, values) } };
   } catch (error) {
     return { ok: false, error: error instanceof Error ? error.message : "Missing value." };
   }
@@ -212,11 +209,21 @@ export function fillText(text: string, values: Values): string {
   });
 }
 
+export function fillKnownBlanks(text: string, values: Values): string {
+  return text.replace(blankPattern, (blank, name: string) => values[name] ?? blank);
+}
+
 function templateStep(step: RecordedStep, values: Values, nextUnnamed: () => string): RouteStep {
   const action = toPageAction(step.action);
   const { blank, value } = step.action;
 
   if (action.kind === "type") {
+    // Privacy: a password field is filled from the local vault at run time, so the route stores
+    // no value and no blank for it. See VISION.md §9.
+    if (step.secret === "password") {
+      return { ...step, action: { ...action, text: "" } };
+    }
+
     const name = blank ?? nextUnnamed();
 
     values[name] ??= action.text;
@@ -282,7 +289,54 @@ function templateCheck(check: Check, values: Values): Check {
     return { ...check, text: templateText(check.text, values) };
   }
 
-  return check;
+  return { ...check, pattern: templateUrlPattern(check.pattern, values) };
+}
+
+function templateUrlPattern(pattern: string, values: Values): string {
+  const entries = Object.entries(values)
+    .filter(([, value]) => value.trim() !== "")
+    .sort(([, first], [, second]) => second.length - first.length);
+
+  return entries.reduce((current, [name, value]) => {
+    const forms = urlForms(value).flatMap((form) => [form, escapeRegExp(form)]);
+
+    return forms.reduce((text, form) => text.replace(valuePattern(form), `{${name}}`), current);
+  }, pattern);
+}
+
+function fillUrlPattern(pattern: string, values: Values): string {
+  return pattern.replace(blankPattern, (_match, name: string) => {
+    const value = values[name];
+
+    if (value === undefined) {
+      throw new Error(`No value for {${name}}.`);
+    }
+
+    return `(?:${urlForms(value).map(escapeRegExp).join("|")})`;
+  });
+}
+
+function urlForms(value: string): string[] {
+  const trimmed = value.trim();
+  const forms = [
+    trimmed,
+    encodeURIComponent(trimmed),
+    trimmed.replace(/\s+/g, "+"),
+    trimmed.replace(/\s+/g, "-"),
+    trimmed.replace(/\s+/g, "_"),
+  ];
+
+  return [...new Set(forms)];
+}
+
+function leaksValue(text: string, values: Values): boolean {
+  const words = ` ${plainWords(safeDecode(text.replace(blankPattern, " ")))} `;
+
+  return Object.values(values).some((value) => {
+    const valueWords = plainWords(value);
+
+    return valueWords !== "" && words.includes(` ${valueWords} `);
+  });
 }
 
 function fillAction(action: PageAction, values: Values): PageAction {

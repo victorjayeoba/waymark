@@ -15,6 +15,8 @@ export type PageInfo = {
 
 export type Result<T> = { ok: true; data: T } | { ok: false; error: string };
 
+export type WaitNotice = (milliseconds: number) => () => void;
+
 export type ScrollDirection = "up" | "down";
 
 export type KeyName = "Enter" | "Escape" | "Tab";
@@ -95,6 +97,7 @@ export type RouteStep = {
   fingerprint?: Fingerprint;
   risk: RiskLevel;
   optional?: boolean;
+  secret?: SecretKind;
 };
 
 export type RouteStats = {
@@ -123,6 +126,11 @@ export type RouteMatch = {
   values: Record<string, string>;
 };
 
+export type ChosenRoute = {
+  route: Route;
+  values: Record<string, string>;
+};
+
 export type RunLog = {
   id: string;
   domain: string;
@@ -142,7 +150,31 @@ export type RunLog = {
   skippedSteps: number;
   closedPopups: number;
   handoffs: number;
+  driver?: "claude";
 };
+
+export type ClaudeTool =
+  "start_task" | "replay_route" | "read_page" | "look" | "act" | "finish_task";
+
+export type ClaudeImage = {
+  mimeType: string;
+  base64: string;
+};
+
+export type ClaudeCall = {
+  type: "call";
+  id: string;
+  tool: ClaudeTool;
+  args: Record<string, unknown>;
+};
+
+export type ClaudeReply = {
+  text: string;
+  isError?: boolean;
+  image?: ClaudeImage;
+};
+
+export type ClaudeLinkStatus = "off" | "waiting" | "connected";
 
 export type TargetResult = {
   index: number;
@@ -172,15 +204,21 @@ export type Answer =
   | { kind: "stop" }
   | { kind: "continue" };
 
-export type HumanCheck = {
-  kind: "captcha";
-  detail: string;
+export type SecretKind = "password" | "code";
+
+export type DomainSecret = {
+  username?: string;
+  password: string;
 };
 
-export type SecretKind = "password" | "code";
+export type SavedLogin = {
+  domain: string;
+  username?: string;
+};
 
 export type Snapshot = PageInfo & {
   headings: string[];
+  messages?: string[];
   elements: string[];
   omitted: number;
 };
@@ -259,10 +297,6 @@ export type ChoicesRequest = {
   fingerprint: Fingerprint;
 };
 
-export type HumanCheckRequest = {
-  type: "human-check";
-};
-
 export type ContentRequest =
   | SnapshotRequest
   | LocateRequest
@@ -276,8 +310,7 @@ export type ContentRequest =
   | ViewportRequest
   | PointRequest
   | ChoicesRequest
-  | CloseControlRequest
-  | HumanCheckRequest;
+  | CloseControlRequest;
 
 export type TabTarget = {
   tabId?: number;
@@ -304,7 +337,6 @@ export type PanelRequest =
   | (PointRequest & TabTarget)
   | (ChoicesRequest & TabTarget)
   | (CloseControlRequest & TabTarget)
-  | (HumanCheckRequest & TabTarget)
   | RunActionsRequest
   | ReleaseRequest
   | ScreenshotRequest;
@@ -337,6 +369,7 @@ export type ActionStepResult = {
   closeControl?: boolean;
   blocked?: boolean;
   handoff?: Exclude<HandoffKind, "captcha">;
+  secret?: SecretKind;
 };
 
 export type ActionReport = {
@@ -358,7 +391,6 @@ export type ContentResponses = {
   point: Result<{ label: string }>;
   choices: Result<Choice[]>;
   "close-control": Result<TargetResult>;
-  "human-check": HumanCheck | null;
 };
 
 export type PanelResponses = {
@@ -371,7 +403,6 @@ export type PanelResponses = {
   point: Result<{ label: string }>;
   choices: Result<Choice[]>;
   "close-control": Result<TargetResult>;
-  "human-check": Result<HumanCheck | null>;
 };
 
 export type FingerprintAttributes = {

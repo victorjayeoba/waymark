@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { Result, Settings, Usage } from "../types";
+import type { Result, Settings, Usage, WaitNotice } from "../types";
 
 export type ConnectionCheck = {
   model: string;
@@ -23,9 +23,9 @@ type PostResult = { ok: true; response: Response } | { ok: false; error: string 
 
 const testTimeoutMilliseconds = 20000;
 const chatTimeoutMilliseconds = 90000;
-const maxRateLimitRetries = 2;
-const defaultRetryMilliseconds = 6000;
-const maxRetryMilliseconds = 20000;
+const maxRetries = 3;
+const baseRetryMilliseconds = 2000;
+const maxRetryMilliseconds = 30000;
 
 const tokenCount = z.number().catch(0);
 
@@ -73,6 +73,7 @@ export async function testConnection(settings: Settings): Promise<Result<Connect
 export async function chatJson(
   settings: Settings,
   messages: ChatMessage[],
+  onWait?: WaitNotice,
 ): Promise<Result<ChatReply>> {
   const body = {
     model: settings.model,
@@ -80,12 +81,12 @@ export async function chatJson(
     temperature: 0,
     response_format: { type: "json_object" },
   };
-  let posted = await postWithRateLimitRetry(settings, body);
+  let posted = await postWithRetry(settings, body, onWait);
 
   if (posted.ok && posted.response.status === 400 && (await mentionsResponseFormat(posted))) {
     const { response_format: _unused, ...withoutFormat } = body;
 
-    posted = await postWithRateLimitRetry(settings, withoutFormat);
+    posted = await postWithRetry(settings, withoutFormat, onWait);
   }
 
   if (!posted.ok) {
@@ -110,6 +111,56 @@ export async function chatJson(
   return await readReply(posted.response);
 }
 
+export function askedWaitMilliseconds(
+  headers: Headers,
+  bodyText: string,
+  now = Date.now(),
+): number | null {
+  const milliseconds = Number(headers.get("retry-after-ms"));
+
+  if (headers.has("retry-after-ms") && Number.isFinite(milliseconds) && milliseconds >= 0) {
+    return milliseconds;
+  }
+
+  const retryAfter = headers.get("retry-after");
+
+  if (retryAfter) {
+    const seconds = Number(retryAfter);
+    const date = Date.parse(retryAfter);
+
+    if (Number.isFinite(seconds)) {
+      return seconds * 1000;
+    }
+
+    if (Number.isFinite(date)) {
+      return Math.max(0, date - now);
+    }
+  }
+
+  const asked = bodyText.match(/try again in (?:(\d+)m)?(\d+(?:\.\d+)?)(ms|s)\b/i);
+
+  if (!asked) {
+    return null;
+  }
+
+  const amount = Number(asked[2]);
+
+  return (
+    Number(asked[1] ?? 0) * 60000 + (asked[3]?.toLowerCase() === "ms" ? amount : amount * 1000)
+  );
+}
+
+export function retryWaitMilliseconds(
+  asked: number | null,
+  attempt: number,
+  random = Math.random,
+): number {
+  const growing = baseRetryMilliseconds * 2 ** (attempt - 1);
+  const backoff = growing / 2 + random() * (growing / 2);
+
+  return Math.round(Math.min(maxRetryMilliseconds, Math.max(asked ?? 0, backoff)));
+}
+
 async function rejectedGeneration(response: Response): Promise<string | null> {
   const error = await providerError(response);
 
@@ -123,22 +174,35 @@ async function rejectedGeneration(response: Response): Promise<string | null> {
   return invalidJson ? (error.failed_generation ?? "") : null;
 }
 
-async function postWithRateLimitRetry(
+async function postWithRetry(
   settings: Settings,
   body: Record<string, unknown>,
+  onWait: WaitNotice | undefined,
 ): Promise<PostResult> {
   let posted = await postChat(settings, body, chatTimeoutMilliseconds);
 
-  for (let attempt = 0; attempt < maxRateLimitRetries; attempt += 1) {
-    if (!posted.ok || posted.response.status !== 429) {
+  for (let attempt = 1; attempt <= maxRetries; attempt += 1) {
+    if (!posted.ok || !isRetryableStatus(posted.response.status)) {
       return posted;
     }
 
-    await delay(retryDelay(posted.response));
+    const bodyText = await posted.response.clone().text();
+    const wait = retryWaitMilliseconds(
+      askedWaitMilliseconds(posted.response.headers, bodyText),
+      attempt,
+    );
+    const finished = onWait?.(wait);
+
+    await delay(wait);
+    finished?.();
     posted = await postChat(settings, body, chatTimeoutMilliseconds);
   }
 
   return posted;
+}
+
+function isRetryableStatus(status: number): boolean {
+  return status === 429 || status >= 500;
 }
 
 async function postChat(
@@ -194,16 +258,6 @@ async function mentionsResponseFormat(posted: { response: Response }): Promise<b
   const text = await posted.response.clone().text();
 
   return /response_format|json_object|json mode/i.test(text);
-}
-
-function retryDelay(response: Response): number {
-  const seconds = Number(response.headers.get("retry-after"));
-
-  if (!Number.isFinite(seconds) || seconds <= 0) {
-    return defaultRetryMilliseconds;
-  }
-
-  return Math.min(seconds * 1000, maxRetryMilliseconds);
 }
 
 function chatCompletionsUrl(baseUrl: string): string {

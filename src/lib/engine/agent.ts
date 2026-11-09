@@ -1,10 +1,9 @@
 import type { MatchReply, PlanReply, RepairReply } from "./planner";
 import type { PlanInput, RepairInput } from "./prompts";
-import { countUsage, tryReplay, verify } from "./replay";
+import { countUsage, replayRoute, tryReplay, verify } from "./replay";
 import { answerPlanQuestion } from "./ask";
 import { repeatCount, runBatch } from "./batch";
-import { handOffPlan, waitForHuman } from "./handoff";
-import { confirmDescription } from "./risk";
+import { handOffPlan } from "./handoff";
 import { buildRoute, type RecordedStep } from "../memory/route-builder";
 import type {
   ActionReport,
@@ -12,8 +11,8 @@ import type {
   Check,
   CheckResult,
   Choice,
+  ChosenRoute,
   Fingerprint,
-  HumanCheck,
   PageAction,
   PlannedAction,
   Point,
@@ -47,6 +46,7 @@ export type AgentDeps = {
   act: (actions: PageAction[]) => Promise<Result<ActionReport>>;
   check: (check: Check) => Promise<Result<CheckResult>>;
   confirm: (request: ConfirmRequest) => Promise<boolean>;
+  fullAccess: boolean;
   ask: (question: Question) => Promise<Answer>;
   choices: (fingerprint: Fingerprint) => Promise<Result<Choice[]>>;
   shouldStop: () => boolean;
@@ -56,7 +56,6 @@ export type AgentDeps = {
   repair: (input: RepairInput) => Promise<RepairReply>;
   target: (fingerprint: Fingerprint, waitMilliseconds?: number) => Promise<Result<TargetResult>>;
   closeControl: (index: number) => Promise<Result<TargetResult>>;
-  humanCheck: () => Promise<Result<HumanCheck | null>>;
   canLook: boolean;
   screenshot: () => Promise<Result<Screenshot>>;
   inspect: (point: Point) => Promise<Result<{ label: string }>>;
@@ -74,7 +73,6 @@ export type RunContext = {
   replay: ReplayProgress;
   turnSteps: string[];
   repeats: Map<string, number>;
-  solvedChecks: Set<string>;
   lookNext: boolean;
   startUrl?: string;
   lastPage?: string;
@@ -92,8 +90,8 @@ export const maxActions = 40;
 export const maxRepeats = 3;
 export const maxScreenshots = 3;
 
-export async function runTask(task: string, deps: AgentDeps): Promise<TaskResult> {
-  const context: RunContext = {
+export function newRunContext(task: string, deps: AgentDeps): RunContext {
+  return {
     task,
     deps,
     stats: {
@@ -114,9 +112,28 @@ export async function runTask(task: string, deps: AgentDeps): Promise<TaskResult
     replay: { labels: [], steps: [], values: {} },
     turnSteps: [],
     repeats: new Map(),
-    solvedChecks: new Set(),
     lookNext: false,
   };
+}
+
+export function withoutAi(deps: AgentDeps): AgentDeps {
+  const error =
+    "No AI is set up, so Waymark can't fix this from here. Add one in Settings, or ask Claude.";
+
+  return {
+    ...deps,
+    plan: async () => ({ kind: "error", error }),
+    match: async () => ({ kind: "error", error }),
+    repair: async () => ({ kind: "error", error }),
+  };
+}
+
+export async function runTask(
+  task: string,
+  deps: AgentDeps,
+  chosen?: ChosenRoute,
+): Promise<TaskResult> {
+  const context = newRunContext(task, deps);
   const finish = (
     outcome: TaskOutcome,
     summary: string,
@@ -129,7 +146,9 @@ export async function runTask(task: string, deps: AgentDeps): Promise<TaskResult
     routeSaved: flags.routeSaved ?? false,
   });
 
-  const replay = await tryReplay(context);
+  const replay = chosen
+    ? await replayRoute(context, chosen.route, chosen.values)
+    : await tryReplay(context);
 
   if (replay.kind === "success") {
     const repaired = replay.updated && context.stats.repairedSteps > 0;
@@ -157,7 +176,7 @@ export async function runTask(task: string, deps: AgentDeps): Promise<TaskResult
   }
 
   for (let turn = 1; turn <= maxPlanningTurns; turn += 1) {
-    if (deps.shouldStop() || !(await waitForHuman(context))) {
+    if (deps.shouldStop()) {
       return finish("stopped", "Stopped by you.");
     }
 
@@ -316,7 +335,7 @@ export async function runTask(task: string, deps: AgentDeps): Promise<TaskResult
   return finish("stuck", `Stopped after ${maxPlanningTurns} planning steps without finishing.`);
 }
 
-async function saveLearnedRoute(
+export async function saveLearnedRoute(
   context: RunContext,
   check: Check,
   brokenRoute: Route | undefined,
@@ -395,7 +414,7 @@ function replayFailureNote(completed: string[], reason: string): string {
   return `Waymark replayed a saved route. These steps already happened: ${completed.join("; ")}. Then it stopped (${reason}). Check the page before redoing any of them.`;
 }
 
-function invalidAction(actions: PlannedAction[], snapshot: Snapshot): string | null {
+export function invalidAction(actions: PlannedAction[], snapshot: Snapshot): string | null {
   if (actions.length === 0) {
     return "You returned no actions with status continue.";
   }
@@ -411,8 +430,8 @@ function invalidAction(actions: PlannedAction[], snapshot: Snapshot): string | n
   return null;
 }
 
-function declinedSummary(description: string): string {
-  return `Stopped before ${description}. Waymark always asks first, and you said no.`;
+export function declinedSummary(description: string): string {
+  return `Stopped before ${description}, because you said no.`;
 }
 
 function repairNote(repairedSteps: number): string {

@@ -2,6 +2,7 @@ import { z } from "zod";
 import type { ChatMessage } from "../ai/llm";
 import { formatSnapshot } from "../dom/page";
 import type {
+  Check,
   Fingerprint,
   KeyName,
   PageAction,
@@ -47,15 +48,17 @@ Rules:
 - When a click only closes a popup, cookie banner, newsletter or other overlay, set "optional": true on it, because another visit might not show it. Never set it on a step of the task itself.
 - A popup that appears right after your action is often the confirmation that it worked (for example "Added to cart"). Read it before closing it.
 - Never repeat an action that already succeeded. If "What happened so far" shows a step already done, look for proof on the page (a confirmation, a counter, a cart or results page) and finish with status "done" when the proof is there.
-- Do only what the user asked. Never go past the point they asked for. Never guess passwords, codes or payment details.
+- Do only what the user asked. Never go past the point they asked for. Never guess payment details.
 - If the task needs a choice the user didn't give (a size, colour, date, time slot or plan), never pick one yourself. Reply with status "ask" so the user can choose.
-- Never type a password or a security code, and never try to solve a CAPTCHA, even if the task gives them to you. When the page needs one (a "verify you are human" check, a sign-in, or a one-time, verification or 2FA code), reply with status "handoff". The user does it in the page, then you continue.
+- To fill a password field, plan a normal "type" action into it with the placeholder text "password". Waymark types the user's saved password itself and never sends it to you, so never put a real password in "text". For a one-time, verification or 2FA code, reply with status "handoff": the user enters the code in the page, then you continue.
+- If a "verify you are human" checkbox blocks the page and you can see it in a screenshot, click it (click_at) to continue. If it turns into an image or puzzle challenge, or you can't see or reach it, reply with status "handoff" and "handoff": "captcha" so the user finishes it while watching.
 - Set "risk" on every action:
   "consequential" for paying, placing an order, going to checkout, booking, submitting a form that sends data, sending a message, deleting, unsubscribing, or changing passwords or security settings.
   "reversible" for things the user can undo, like adding to a cart or changing a setting.
   "safe" for everything else, like searching, filtering, opening menus or navigating.
 - When the task is complete, reply with status "done" and a check that proves it on the current page: text that only appears after success (for example "Added to cart" or a cart count of 1), or a URL pattern.
 - If the task can't be done, reply with status "stuck" and explain why in the summary.
+- If the page shows an error (for example that something already exists or a field is invalid), reply with status "stuck" and say what the page says. Errors and status messages appear under "Messages" and as invalid="..." on fields. Never change settings or other things that already exist to work around it.
 
 Reply with one JSON object only. While working, use this shape:
 {
@@ -96,7 +99,7 @@ When the user has to do something on the page themselves, use this shape, with n
   "handoff": "sign_in",
   "summary": "The site needs you to sign in."
 }
-"handoff" is "captcha" for a check that the user is human, "sign_in" for signing in, or "code" for a one-time or verification code.
+"handoff" is "captcha" for a human check you can't get past, "sign_in" for signing in, or "code" for a one-time or verification code.
 
 "el" is always a number from the snapshot, like 12.
 "blank" is optional: when you type, select or click something because of a value in the user's request, name what it is (item, size, color, date, destination). For clicks also give "value": the exact value from the request that made you pick that element.
@@ -258,6 +261,10 @@ const planSchema = z.object(
   { error: "The reply was not a JSON object." },
 );
 
+const actionListSchema = z
+  .array(actionSchema, { error: '"actions" must be a list.' })
+  .min(1, { error: "Give at least one action." });
+
 const matchSchema = z.object({
   routeId: z.string(),
   values: z.record(z.string(), z.unknown()).catch({}),
@@ -346,6 +353,26 @@ export function parsePlan(content: string, screen?: Viewport): Result<Plan> {
   }
 
   return { ok: true, data: { ...plan, check: parsedCheck.data } };
+}
+
+export function parseActions(value: unknown, screen?: Viewport): Result<PlannedAction[]> {
+  const parsed = actionListSchema.safeParse(value);
+
+  if (!parsed.success) {
+    return { ok: false, error: describeIssue(parsed.error) };
+  }
+
+  const pointProblem = pointClickProblem(parsed.data, screen);
+
+  return pointProblem ? { ok: false, error: pointProblem } : { ok: true, data: parsed.data };
+}
+
+export function parseCheck(value: unknown): Result<Check> {
+  const parsed = checkSchema.safeParse(value);
+
+  return parsed.success
+    ? { ok: true, data: parsed.data }
+    : { ok: false, error: describeIssue(parsed.error) };
 }
 
 export function buildMatchMessages(task: string, routes: Route[]): ChatMessage[] {
@@ -474,7 +501,10 @@ function savedStepVerb(action: PageAction): string {
   return "click";
 }
 
-function givenValues(blanks: string[], values: Record<string, unknown>): Record<string, string> {
+export function givenValues(
+  blanks: string[],
+  values: Record<string, unknown>,
+): Record<string, string> {
   return Object.fromEntries(
     blanks.flatMap((blank) => {
       const value = values[blank];
