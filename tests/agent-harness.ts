@@ -1,11 +1,13 @@
 import type { AgentDeps, ConfirmRequest } from "../src/lib/engine/agent";
-import type { MatchReply, PlanReply } from "../src/lib/engine/planner";
+import type { IntakeReply, MatchReply, PlanReply } from "../src/lib/engine/planner";
 import type { PlanInput } from "../src/lib/engine/prompts";
 import type {
   ActionReport,
   Answer,
   ActionStepResult,
   Choice,
+  DetailRequest,
+  FieldPhase,
   Fingerprint,
   PageAction,
   Plan,
@@ -31,6 +33,14 @@ export const shopPage: Snapshot = {
   omitted: 0,
 };
 
+export const paymentPage: Snapshot = {
+  url: "https://pay.example/checkout/payment?ref=abc123",
+  title: "Payment",
+  headings: ["Pay for your order"],
+  elements: ['[0] button "Pay now"'],
+  omitted: 0,
+};
+
 type Harness = {
   deps: AgentDeps;
   acted: PageAction[][];
@@ -40,9 +50,11 @@ type Harness = {
   recorded: { id: string; succeeded: boolean }[];
   planCalls: () => number;
   repairCalls: () => number;
+  intakeCalls: () => number;
   planInputs: PlanInput[];
   questions: Question[];
   targetWaits: (number | undefined)[];
+  fieldPhases: FieldPhase[];
 };
 
 type HarnessOptions = {
@@ -62,6 +74,11 @@ type HarnessOptions = {
   closeControlNames?: string[];
   secretFields?: Record<number, "sign_in" | "code">;
   fullAccess?: boolean;
+  intake?: DetailRequest[];
+  changedFields?: string[];
+  snapshotFails?: boolean;
+  pageAfterActs?: Snapshot;
+  total?: string;
 };
 
 type FakePopup = {
@@ -102,10 +119,12 @@ export function harness(replies: PlanReply[], options: HarnessOptions = {}): Har
   let nextStep = 0;
   let plans = 0;
   let repairs = 0;
+  let intakes = 0;
   const planInputs: PlanInput[] = [];
   const questions: Question[] = [];
   const answers = [...(options.answers ?? [])];
   const targetWaits: (number | undefined)[] = [];
+  const fieldPhases: FieldPhase[] = [];
   const { popup } = options;
   let acts = 0;
   let popupOpen = false;
@@ -116,7 +135,15 @@ export function harness(replies: PlanReply[], options: HarnessOptions = {}): Har
 
   const deps: AgentDeps = {
     domain: "shop.example",
-    snapshot: async () => ({ ok: true, data: options.snapshot ?? shopPage }),
+    snapshot: async () => {
+      if (options.snapshotFails && acted.length === 0) {
+        return { ok: false, error: "Waymark can't run on this page." };
+      }
+
+      const later = acted.length > 0 ? options.pageAfterActs : undefined;
+
+      return { ok: true, data: later ?? options.snapshot ?? shopPage };
+    },
     plan: async (input) => {
       plans += 1;
       planInputs.push({ ...input, history: [...input.history] });
@@ -184,6 +211,13 @@ export function harness(replies: PlanReply[], options: HarnessOptions = {}): Har
       match: options.match ?? null,
       usage,
     }),
+    intake: async (): Promise<IntakeReply> => {
+      intakes += 1;
+
+      return options.intake
+        ? { kind: "intake", details: options.intake, usage }
+        : { kind: "error", error: "No intake in this test." };
+    },
     repair: async () => {
       repairs += 1;
 
@@ -217,6 +251,11 @@ export function harness(replies: PlanReply[], options: HarnessOptions = {}): Har
       data: { dataUrl: "data:image/jpeg;base64,AAAA", width: 800, height: 600 },
     }),
     inspect: async () => ({ ok: true, data: { label: options.pointLabel ?? "canvas" } }),
+    fieldChanges: async (phase) => {
+      fieldPhases.push(phase);
+      return phase === "compare" ? (options.changedFields ?? []) : [];
+    },
+    pageTotal: async () => options.total ?? null,
     saveRoute: async (route) => {
       saved.push(route);
     },
@@ -244,9 +283,11 @@ export function harness(replies: PlanReply[], options: HarnessOptions = {}): Har
     recorded,
     planCalls: () => plans,
     repairCalls: () => repairs,
+    intakeCalls: () => intakes,
     planInputs,
     questions,
     targetWaits,
+    fieldPhases,
   };
 }
 

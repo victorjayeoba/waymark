@@ -1,9 +1,16 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { maxPlanningTurns, maxScreenshots, runTask, withoutAi } from "../src/lib/engine/agent";
+import {
+  maxPlanningTurns,
+  maxScreenshots,
+  noPageNote,
+  runTask,
+  withoutAi,
+} from "../src/lib/engine/agent";
 import { waitForCheck } from "../src/lib/engine/replay";
-import type { Answer, Choice, RouteStep, Snapshot } from "../src/lib/types";
+import type { Answer, Choice, DetailRequest, RouteStep, Snapshot } from "../src/lib/types";
 import {
   usage,
+  paymentPage,
   shopPage,
   plan,
   harness,
@@ -47,7 +54,51 @@ describe("runTask", () => {
       skippedSteps: 0,
       closedPopups: 0,
       handoffs: 0,
+      failedActions: 0,
     });
+  });
+
+  it("starts on a tab with no page by opening the site, and saves the route for that site", async () => {
+    const { deps, planInputs, acted, saved } = harness(
+      [
+        plan({ actions: [{ kind: "goto", url: "https://shop.example/product", risk: "safe" }] }),
+        plan({ actions: [{ kind: "click", index: 2, risk: "reversible" }] }),
+        plan({ status: "done", check: { kind: "text_present", text: "Added to cart" } }),
+      ],
+      { snapshotFails: true },
+    );
+
+    const result = await runTask("Add the dress to my cart", { ...deps, domain: "" });
+
+    expect(result.outcome).toBe("success");
+    expect(planInputs[0]?.snapshot.elements).toEqual([]);
+    expect(planInputs[0]?.history).toContain(noPageNote);
+    expect(acted[0]).toEqual([{ kind: "goto", url: "https://shop.example/product" }]);
+    expect(saved[0]?.domain).toBe("shop.example");
+  });
+
+  it("ends at the payment page after an approved payment step, without asking the AI again", async () => {
+    const { deps, saved, planCalls } = harness(
+      [plan({ actions: [{ kind: "click", index: 3, risk: "consequential" }] })],
+      { approve: true, pageAfterActs: paymentPage },
+    );
+
+    const result = await runTask("Buy the red dress", deps);
+
+    expect(result).toMatchObject({ outcome: "success", routeSaved: true });
+    expect(result.summary).toContain("The payment page is open");
+    expect(planCalls()).toBe(1);
+    expect(saved[0]?.done).toMatchObject({ kind: "url_matches" });
+  });
+
+  it("counts failed actions in the run stats", async () => {
+    const { deps } = harness([plan({ actions: [{ kind: "click", index: 2, risk: "safe" }] })], {
+      failAction: "click",
+    });
+
+    const result = await runTask("Add the dress to my cart", deps);
+
+    expect(result.stats.failedActions).toBe(1);
   });
 
   it("does not trust a done claim when the page check fails", async () => {
@@ -606,14 +657,53 @@ describe("runTask asks instead of guessing", () => {
     const { deps, acted, questions } = harness([], {
       routes: [route],
       match: { routeId: "route-1", values: {} },
-      answers: [{ kind: "text", text: "red dress" }],
+      answers: [{ kind: "details", values: { item: "red dress" }, selfFill: [] }],
     });
 
     const result = await runTask("Search the shop", deps);
 
     expect(result.outcome).toBe("success");
-    expect(questions[0]).toMatchObject({ text: "What item should I use?", options: [] });
+    expect(questions[0]).toMatchObject({
+      text: "Before I start",
+      details: [{ name: "item", label: "Item", kind: "text" }],
+      continueLabel: "Start",
+    });
+    expect(questions[0]?.canSelfFill).toBeUndefined();
     expect(acted[0]).toEqual([{ kind: "type", index: 0, text: "red dress" }]);
+  });
+
+  it("asks every missing typed value in one form", async () => {
+    const searchBox = { role: "textbox", name: "Search", tag: "input" };
+    const route = savedRoute({
+      blanks: ["item", "note"],
+      steps: [
+        {
+          action: { kind: "type", index: 0, text: "{item}" },
+          fingerprint: searchBox,
+          risk: "safe",
+        },
+        {
+          action: { kind: "type", index: 0, text: "{note}" },
+          fingerprint: searchBox,
+          risk: "safe",
+        },
+      ],
+    });
+    const { deps, acted, questions } = harness([], {
+      routes: [route],
+      match: { routeId: "route-1", values: {} },
+      answers: [{ kind: "details", values: { item: "red dress", note: "gift" }, selfFill: [] }],
+    });
+
+    const result = await runTask("Search the shop", deps);
+
+    expect(result.outcome).toBe("success");
+    expect(questions).toHaveLength(1);
+    expect(questions[0]?.details?.map((detail) => detail.name)).toEqual(["item", "note"]);
+    expect(acted.flat()).toEqual([
+      { kind: "type", index: 0, text: "red dress" },
+      { kind: "type", index: 0, text: "gift" },
+    ]);
   });
 
   it("asks before the run for a value that is typed first and clicked later", async () => {
@@ -637,13 +727,13 @@ describe("runTask asks instead of guessing", () => {
       routes: [route],
       match: { routeId: "route-1", values: { size: "M" } },
       choices: [{ index: 0, name: "Search" }],
-      answers: [{ kind: "text", text: "red dress" }],
+      answers: [{ kind: "details", values: { item: "red dress" }, selfFill: [] }],
     });
 
     await runTask("Add something in size M to my cart", deps);
 
     expect(questions).toHaveLength(1);
-    expect(questions[0]).toMatchObject({ text: "What item should I use?", options: [] });
+    expect(questions[0]?.details).toEqual([{ name: "item", label: "Item", kind: "text" }]);
   });
 
   it("stops cleanly from a question without counting it against the route", async () => {
@@ -904,6 +994,29 @@ describe("runTask hands the page to the user", () => {
     expect(JSON.stringify(saved[0])).not.toContain("hunter2");
   });
 
+  it("tells the AI which step it didn't do and which fields changed meanwhile", async () => {
+    const { deps, planInputs, fieldPhases } = harness(
+      [plan({ actions: [{ kind: "type", index: 0, text: "14/Mar/1994", risk: "safe" }] }), done],
+      {
+        secretFields: { 0: "sign_in" },
+        answers: [proceed],
+        changedFields: ['textbox "Middle Name" (filled)'],
+      },
+    );
+
+    const result = await runTask("Fill in the passenger form", deps);
+    const history = planInputs[1]?.history ?? [];
+
+    expect(result.outcome).toBe("success");
+    expect(history).toContain(
+      "  ✗ Type into a secret field: not done by Waymark (the user does this), so the user takes over on the page.",
+    );
+    expect(history.at(-1)).toBe(
+      '  While the user had the page, these fields changed: textbox "Middle Name" (filled). Check them before going on.',
+    );
+    expect(fieldPhases).toEqual(["remember", "compare"]);
+  });
+
   it("stops when the user presses Stop instead of entering the code", async () => {
     const { deps, planCalls } = harness(
       [plan({ actions: [{ kind: "type", index: 1, text: "123456", risk: "safe" }] })],
@@ -934,6 +1047,23 @@ describe("runTask hands the page to the user", () => {
       "Turn 1: you handed the page to the user. The site sent a code.",
       "  The user entered the code themselves.",
     ]);
+  });
+
+  it("hands a field the user will fill in back to them by its label", async () => {
+    const { deps, questions, planInputs } = harness(
+      [plan({ status: "handoff", handoff: "fill", question: "Gender" }), done],
+      { answers: [proceed] },
+    );
+
+    const result = await runTask("Book the flight", deps);
+
+    expect(result.outcome).toBe("success");
+    expect(questions[0]).toMatchObject({
+      text: "Please fill in Gender yourself.",
+      detail: "Fill it in on the page, then press Continue.",
+      continueLabel: "Continue",
+    });
+    expect(planInputs[1]?.history.at(-1)).toBe("  The user filled in Gender themselves.");
   });
 });
 
@@ -1040,5 +1170,86 @@ describe("runTask with full access", () => {
     expect(result.outcome).toBe("declined");
     expect(confirmations).toHaveLength(1);
     expect(acted).toHaveLength(0);
+  });
+});
+
+describe("runTask asks for details up front", () => {
+  const flightDetails: DetailRequest[] = [
+    { name: "full-name", label: "Full name as on the ID", kind: "text" },
+    { name: "gender", label: "Gender", kind: "text" },
+  ];
+  const done = plan({ status: "done", check: { kind: "text_present", text: "Added to cart" } });
+
+  it("asks once before planning and gives the planner the answers", async () => {
+    const { deps, questions, planInputs } = harness([done], {
+      intake: flightDetails,
+      answers: [
+        { kind: "details", values: { "full-name": "Victor Jayeoba" }, selfFill: ["gender"] },
+      ],
+    });
+
+    const result = await runTask("Book the cheapest flight to Abuja", deps);
+
+    expect(result.outcome).toBe("success");
+    expect(result.stats).toMatchObject({ aiCalls: 2, questionsAsked: 1 });
+    expect(questions[0]).toMatchObject({
+      text: "Before I start",
+      detail: "Book the cheapest flight to Abuja",
+      details: flightDetails,
+      canSelfFill: true,
+      continueLabel: "Start",
+    });
+    expect(planInputs[0]?.details).toEqual([
+      { ...flightDetails[0], value: "Victor Jayeoba" },
+      flightDetails[1],
+    ]);
+  });
+
+  it("shows no card when the request already has everything", async () => {
+    const { deps, questions } = harness([done], { intake: [] });
+
+    const result = await runTask("Add size M to cart", deps);
+
+    expect(result.stats.aiCalls).toBe(2);
+    expect(questions).toEqual([]);
+  });
+
+  it("stops on the form's Stop before any planning", async () => {
+    const { deps, planCalls } = harness([done], {
+      intake: flightDetails,
+      answers: [{ kind: "stop" }],
+    });
+
+    const result = await runTask("Book the cheapest flight to Abuja", deps);
+
+    expect(result.outcome).toBe("stopped");
+    expect(planCalls()).toBe(0);
+  });
+
+  it("never asks up front for a saved route, even one that breaks", async () => {
+    const match = { routeId: "route-1", values: { size: "M" } };
+    const replayed = harness([], { routes: [savedRoute()], match, intake: flightDetails });
+    const broken = harness([done], {
+      routes: [savedRoute()],
+      match,
+      missingTargets: ["Add to cart"],
+      intake: flightDetails,
+    });
+
+    await runTask("Add size M to my cart", replayed.deps);
+    await runTask("Add size M to my cart", broken.deps);
+
+    expect(replayed.intakeCalls()).toBe(0);
+    expect(broken.intakeCalls()).toBe(0);
+  });
+
+  it("carries on without the form when the intake call fails", async () => {
+    const { deps, intakeCalls } = harness([done]);
+
+    const result = await runTask("Add size M to cart", deps);
+
+    expect(intakeCalls()).toBe(1);
+    expect(result.outcome).toBe("success");
+    expect(result.stats.aiCalls).toBe(1);
   });
 });

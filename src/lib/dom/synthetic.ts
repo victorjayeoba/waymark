@@ -23,6 +23,10 @@ export async function performSynthetic(action: PageAction): Promise<Result<{ lab
     return { ok: true, data: { label: `Pressed ${action.key}` } };
   }
 
+  if (action.kind === "pick_date") {
+    return { ok: false, error: "Picking a date needs real input. Click the field and its day." };
+  }
+
   if (action.kind === "click_at") {
     const hit = deepElementFromPoint(action.x, action.y);
 
@@ -99,7 +103,7 @@ function syntheticType(element: Element, text: string) {
   document.execCommand("insertText", false, text);
 }
 
-function setNativeValue(element: HTMLInputElement | HTMLTextAreaElement, text: string) {
+export function setNativeValue(element: HTMLInputElement | HTMLTextAreaElement, text: string) {
   const prototype =
     element instanceof HTMLInputElement
       ? HTMLInputElement.prototype

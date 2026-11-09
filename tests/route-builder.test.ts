@@ -109,6 +109,39 @@ describe("buildRoute", () => {
   });
 });
 
+describe("buildRoute with rows and dates", () => {
+  it("keeps a row only as the blank it was picked by, never the row's text", () => {
+    const route = build("Book the 07:00 flight on 2026-12-20", [
+      {
+        action: { kind: "pick_date", index: 0, date: "2026-12-20", blank: "date" },
+        fingerprint: { role: "textbox", name: "Departure date", tag: "input" },
+        risk: "safe",
+      },
+      {
+        action: { kind: "click", index: 1, blank: "departure-time", value: "07:00" },
+        fingerprint: {
+          role: "link",
+          name: "From ₦ 116,400.00",
+          tag: "a",
+          row: "07:00 Lagos (LOS) P4-7124",
+        },
+        risk: "safe",
+      },
+      {
+        action: { kind: "click", index: 2 },
+        fingerprint: { role: "link", name: "Edit", tag: "a", row: "Ada Okafor" },
+        risk: "safe",
+      },
+    ]);
+
+    expect(route?.blanks).toEqual(["date", "departure-time"]);
+    expect(route?.steps[0]?.action).toEqual({ kind: "pick_date", index: 0, date: "{date}" });
+    expect(route?.steps[1]?.fingerprint?.row).toBe("{departure-time}");
+    expect(route?.steps[2]?.fingerprint?.row).toBeUndefined();
+    expect(JSON.stringify(route)).not.toMatch(/P4-7124|Ada Okafor|2026-12-20/);
+  });
+});
+
 describe("templateText", () => {
   it("only replaces whole values, not letters inside words", () => {
     expect(templateText("Add size M to my cart", { size: "M" })).toBe("Add size {size} to my cart");

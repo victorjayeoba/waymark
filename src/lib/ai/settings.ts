@@ -22,6 +22,10 @@ export const fullAccessItem = storage.defineItem<boolean>("local:fullAccess", {
   fallback: false,
 });
 
+export const soundItem = storage.defineItem<boolean>("local:sound", {
+  fallback: true,
+});
+
 export function normalizeSettings(value: Partial<Settings> | null | undefined): Settings {
   const merged = { ...defaultSettings, ...value };
 

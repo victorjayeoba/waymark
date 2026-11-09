@@ -1,10 +1,12 @@
-import type { MatchReply, PlanReply, RepairReply } from "./planner";
+import type { IntakeReply, MatchReply, PlanReply, RepairReply } from "./planner";
 import type { PlanInput, RepairInput } from "./prompts";
 import { countUsage, replayRoute, tryReplay, verify } from "./replay";
 import { answerPlanQuestion } from "./ask";
-import { repeatCount, runBatch } from "./batch";
+import { pagePath, repeatCount, runBatch } from "./batch";
 import { handOffPlan } from "./handoff";
-import { buildRoute, type RecordedStep } from "../memory/route-builder";
+import { askUpFront } from "./intake";
+import { buildRoute, escapeRegExp, type RecordedStep } from "../memory/route-builder";
+import { domainOf } from "../memory/routes";
 import type {
   ActionReport,
   Answer,
@@ -12,8 +14,11 @@ import type {
   CheckResult,
   Choice,
   ChosenRoute,
+  FieldPhase,
   Fingerprint,
+  GivenDetail,
   PageAction,
+  PageInfo,
   PlannedAction,
   Point,
   Question,
@@ -53,12 +58,15 @@ export type AgentDeps = {
   progress: Progress;
   routes: () => Promise<Route[]>;
   match: (task: string, routes: Route[]) => Promise<MatchReply>;
+  intake: (task: string) => Promise<IntakeReply>;
   repair: (input: RepairInput) => Promise<RepairReply>;
   target: (fingerprint: Fingerprint, waitMilliseconds?: number) => Promise<Result<TargetResult>>;
   closeControl: (index: number) => Promise<Result<TargetResult>>;
   canLook: boolean;
   screenshot: () => Promise<Result<Screenshot>>;
   inspect: (point: Point) => Promise<Result<{ label: string }>>;
+  fieldChanges: (phase: FieldPhase) => Promise<string[]>;
+  pageTotal: () => Promise<string | null>;
   saveRoute: (route: Route) => Promise<void>;
   recordRoute: (id: string, succeeded: boolean) => Promise<void>;
   newId: () => string;
@@ -69,6 +77,7 @@ export type RunContext = {
   deps: AgentDeps;
   stats: TaskStats;
   history: string[];
+  details: GivenDetail[];
   recorded: RecordedStep[];
   replay: ReplayProgress;
   turnSteps: string[];
@@ -85,6 +94,9 @@ type ReplayProgress = {
   values: Record<string, string>;
 };
 
+export const noPageNote =
+  "The tab has no web page Waymark can read yet (a new tab or a browser page). Start with a goto action that opens the site.";
+export const emptyPage: Snapshot = { url: "", title: "", headings: [], elements: [], omitted: 0 };
 export const maxPlanningTurns = 12;
 export const maxActions = 40;
 export const maxRepeats = 3;
@@ -106,8 +118,10 @@ export function newRunContext(task: string, deps: AgentDeps): RunContext {
       skippedSteps: 0,
       closedPopups: 0,
       handoffs: 0,
+      failedActions: 0,
     },
     history: [],
+    details: [],
     recorded: [],
     replay: { labels: [], steps: [], values: {} },
     turnSteps: [],
@@ -124,6 +138,7 @@ export function withoutAi(deps: AgentDeps): AgentDeps {
     ...deps,
     plan: async () => ({ kind: "error", error }),
     match: async () => ({ kind: "error", error }),
+    intake: async () => ({ kind: "error", error }),
     repair: async () => ({ kind: "error", error }),
   };
 }
@@ -175,13 +190,17 @@ export async function runTask(
     context.history.push(replayFailureNote(context.replay.labels, replay.reason));
   }
 
+  if (replay.kind === "none" && !(await askUpFront(context))) {
+    return finish("stopped", "Stopped by you.");
+  }
+
   for (let turn = 1; turn <= maxPlanningTurns; turn += 1) {
     if (deps.shouldStop()) {
       return finish("stopped", "Stopped by you.");
     }
 
     const thinking = deps.progress.start("Reading the page and planning");
-    const snapshot = await deps.snapshot();
+    const snapshot = await pageToPlanOn(context);
 
     if (!snapshot.ok) {
       deps.progress.end(thinking, "failed");
@@ -194,6 +213,7 @@ export async function runTask(
     const reply = await deps.plan({
       task,
       history: context.history,
+      details: context.details,
       snapshot: snapshot.data,
       screenshot,
     });
@@ -304,12 +324,18 @@ export async function runTask(
     context.history.push(`Turn ${turn} on "${snapshot.data.title}": ${plan.thought}`);
 
     context.turnSteps = [];
-    context.startUrl ??= snapshot.data.url;
+    context.startUrl ??= snapshot.data.url || undefined;
 
     const batch = await runBatch(plan.actions, snapshot.data, context);
 
     if (batch.kind === "stopped") {
       return finish("stopped", "Stopped by you.");
+    }
+
+    if (batch.kind === "payment") {
+      const ended = await finishAtPayment(context, batch.page, brokenRoute);
+
+      return finish("success", ended.summary, { routeSaved: ended.routeSaved });
     }
 
     const repeated = repeatCount(context);
@@ -335,24 +361,46 @@ export async function runTask(
   return finish("stuck", `Stopped after ${maxPlanningTurns} planning steps without finishing.`);
 }
 
+// The payment page is where a paid task ends: Waymark checks that page is open, saves the route
+// ending with the approved payment step, and leaves paying to the user.
+export async function finishAtPayment(
+  context: RunContext,
+  page: PageInfo,
+  brokenRoute: Route | undefined,
+): Promise<{ summary: string; routeSaved: boolean }> {
+  const check: Check = { kind: "url_matches", pattern: escapeRegExp(pagePath(page.url)) };
+  const verified = await verify(check, context.deps);
+  const routeSaved = verified.passed && (await saveLearnedRoute(context, check, brokenRoute));
+  const where = page.title ? ` ("${page.title}")` : "";
+
+  return {
+    summary: `The payment page is open${where}. Waymark stops here and never pays: pay on the page yourself if you want to go ahead.`,
+    routeSaved,
+  };
+}
+
 export async function saveLearnedRoute(
   context: RunContext,
   check: Check,
   brokenRoute: Route | undefined,
 ): Promise<boolean> {
+  const opened = openedSite(context);
+  const domain = opened
+    ? domainOf(opened)
+    : context.deps.domain || domainOf(context.startUrl ?? "");
   const route = buildRoute({
     id: context.deps.newId(),
     task: context.task,
-    domain: context.deps.domain,
+    domain,
     replayed: context.replay.steps,
     values: context.replay.values,
-    startUrl: context.startUrl,
+    startUrl: opened ? undefined : context.startUrl,
     steps: context.recorded,
     check,
     now: Date.now(),
   });
 
-  if (!route || context.deps.domain === "") {
+  if (!route || domain === "") {
     return false;
   }
 
@@ -364,6 +412,30 @@ export async function saveLearnedRoute(
   } catch {
     return false;
   }
+}
+
+// A task started on an unrelated tab whose first step opens the site belongs to that site, so the
+// route is filed under it and the unrelated start page isn't kept.
+function openedSite(context: RunContext): string | null {
+  const [first] = context.recorded;
+
+  if (context.replay.steps.length > 0 || first?.action.kind !== "goto") {
+    return null;
+  }
+
+  return first.action.url;
+}
+
+async function pageToPlanOn(context: RunContext): Promise<Result<Snapshot>> {
+  const snapshot = await context.deps.snapshot();
+
+  if (snapshot.ok || context.stats.actions > 0) {
+    return snapshot;
+  }
+
+  context.history.push(noPageNote);
+
+  return { ok: true, data: emptyPage };
 }
 
 async function lookIfNeeded(context: RunContext): Promise<Screenshot | undefined> {

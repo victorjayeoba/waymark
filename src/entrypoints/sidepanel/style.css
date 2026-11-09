@@ -565,6 +565,27 @@ button:disabled {
   height: 32px;
 }
 
+.details-fields {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 10px;
+  padding-left: 24px;
+}
+
+.details-self {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--wm-fold);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.details-self input {
+  accent-color: var(--wm-orange);
+}
+
 .composer-area {
   flex: none;
   padding: 0 12px 12px;
@@ -693,6 +714,10 @@ button:disabled {
 
 .field-input:focus {
   border-color: var(--focus);
+}
+
+.field-input:disabled {
+  opacity: 0.5;
 }
 
 .field-hint {

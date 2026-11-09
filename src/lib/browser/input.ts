@@ -16,6 +16,7 @@ const keys: Record<KeyName, KeyDefinition> = {
   Escape: { key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 },
   Tab: { key: "Tab", code: "Tab", windowsVirtualKeyCode: 9 },
 };
+const backspace: KeyDefinition = { key: "Backspace", code: "Backspace", windowsVirtualKeyCode: 8 };
 
 const attachedTabs = new Set<number>();
 
@@ -87,10 +88,47 @@ export async function replaceText(tabId: number, text: string) {
 }
 
 export async function pressKey(tabId: number, name: KeyName) {
-  const definition = keys[name];
+  await sendKey(tabId, keys[name]);
+}
 
+export async function deleteSelection(tabId: number) {
+  await sendKey(tabId, backspace);
+}
+
+// Masked fields (phone, card, date) listen to each key, not to one pasted string.
+export async function typeKeys(tabId: number, text: string) {
+  for (const character of text) {
+    await sendKey(tabId, characterKey(character));
+  }
+}
+
+async function sendKey(tabId: number, definition: KeyDefinition) {
   await send(tabId, "Input.dispatchKeyEvent", { type: "keyDown", ...definition });
   await send(tabId, "Input.dispatchKeyEvent", { type: "keyUp", ...definition, text: undefined });
+}
+
+function characterKey(character: string): KeyDefinition {
+  const upper = character.toUpperCase();
+
+  if (/^[0-9]$/.test(character)) {
+    return {
+      key: character,
+      code: `Digit${character}`,
+      windowsVirtualKeyCode: character.charCodeAt(0),
+      text: character,
+    };
+  }
+
+  if (/^[A-Z]$/.test(upper)) {
+    return {
+      key: character,
+      code: `Key${upper}`,
+      windowsVirtualKeyCode: upper.charCodeAt(0),
+      text: character,
+    };
+  }
+
+  return { key: character, code: "", windowsVirtualKeyCode: 0, text: character };
 }
 
 async function send(tabId: number, method: string, params: Record<string, unknown>) {

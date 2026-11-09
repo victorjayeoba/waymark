@@ -1,5 +1,6 @@
 import { browser, defineContentScript } from "#imports";
-import { evaluateCheck, scrollPage, selectOption } from "@/lib/dom/act";
+import { evaluateCheck, findListOption, pageTotal, scrollPage, selectOption } from "@/lib/dom/act";
+import { calendarStep, dateShownIn } from "@/lib/dom/calendar";
 import {
   choicesLike,
   describeElementAt,
@@ -7,6 +8,14 @@ import {
   rememberElements,
   targetFingerprint,
 } from "@/lib/dom/elements";
+import {
+  changedFields,
+  isPhoneField,
+  phoneTextFor,
+  rememberFields,
+  selectText,
+  typedState,
+} from "@/lib/dom/fields";
 import { withSecret } from "@/lib/dom/handoff";
 import { closeControlFor, inspectPoint, locate } from "@/lib/dom/locate";
 import { performSynthetic } from "@/lib/dom/synthetic";
@@ -81,6 +90,49 @@ async function handle(request: ContentRequest): Promise<unknown> {
 
   if (request.type === "close-control") {
     return closeControlFor(request.index);
+  }
+
+  if (request.type === "typed") {
+    const element = elementAt(request.index);
+
+    return element ? typedState(element, request.text) : "matches";
+  }
+
+  if (request.type === "find-option") {
+    return await findListOption(request.index, request.option, request.waitMilliseconds);
+  }
+
+  if (request.type === "total") {
+    return pageTotal();
+  }
+
+  if (request.type === "calendar-step") {
+    return calendarStep(request.index, request.date, request.useArrows);
+  }
+
+  if (request.type === "date-shown") {
+    return dateShownIn(request.index, request.date);
+  }
+
+  if (request.type === "select-text") {
+    const element = elementAt(request.index);
+
+    return element ? selectText(element) : false;
+  }
+
+  if (request.type === "phone-text") {
+    const element = elementAt(request.index);
+
+    return element && isPhoneField(element) ? phoneTextFor(element, request.text) : null;
+  }
+
+  if (request.type === "fields") {
+    if (request.phase === "remember") {
+      rememberFields();
+      return [];
+    }
+
+    return changedFields();
   }
 
   return await performSynthetic(request.action);

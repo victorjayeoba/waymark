@@ -1,0 +1,261 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Book a flight</title>
+    <style>
+      body {
+        font-family: sans-serif;
+      }
+      .picker {
+        border: 1px solid #888;
+        width: 280px;
+        padding: 6px;
+      }
+      .days span,
+      td {
+        display: inline-block;
+        width: 32px;
+        text-align: center;
+        cursor: pointer;
+      }
+      [role="combobox"] {
+        display: inline-block;
+        border: 1px solid #888;
+        padding: 2px 6px;
+        cursor: pointer;
+      }
+      .list {
+        border: 1px solid #888;
+        max-height: 120px;
+        overflow: auto;
+      }
+      .card {
+        border: 1px solid #ccc;
+        margin: 6px 0;
+        padding: 6px;
+      }
+    </style>
+  </head>
+  <body>
+    <h1>Book a flight</h1>
+    <div>
+      <div>Departure date</div>
+      <input id="travel" readonly placeholder="DD MMM YYYY" />
+      <div id="travel-cal" class="flatpickr-calendar picker" hidden>
+        <div class="months">
+          <span class="flatpickr-prev-month">‹</span>
+          <select class="month-select"></select>
+          <input class="cur-year" type="number" />
+          <span class="flatpickr-next-month">›</span>
+        </div>
+        <div class="days"></div>
+      </div>
+    </div>
+    <div>
+      <div>Date of Birth*</div>
+      <input id="dob" readonly placeholder="DD/MMM/YYYY" />
+      <div id="dob-cal" class="dob-picker picker" hidden>
+        <div>
+          <div id="dob-month" role="combobox" aria-controls="dob-months">DEC</div>
+          <div id="dob-year" role="combobox" aria-controls="dob-years">2014</div>
+        </div>
+        <div id="dob-months" role="listbox" class="list" hidden></div>
+        <div id="dob-years" role="listbox" class="list" hidden></div>
+        <table>
+          <tbody id="dob-days"></tbody>
+        </table>
+      </div>
+    </div>
+    <h2>Flights</h2>
+    <div id="flights"></div>
+    <p id="chosen"></p>
+    <script>
+      const names = [
+        "January",
+        "February",
+        "March",
+        "April",
+        "May",
+        "June",
+        "July",
+        "August",
+        "September",
+        "October",
+        "November",
+        "December",
+      ];
+      const short = names.map((name) => name.slice(0, 3));
+
+      function grid(year, month) {
+        const first = new Date(year, month, 1).getDay();
+        const length = new Date(year, month + 1, 0).getDate();
+        const before = new Date(year, month, 0).getDate();
+        const cells = [];
+
+        for (let day = before - first + 1; day <= before; day += 1) {
+          cells.push({ day, month: month - 1 });
+        }
+        for (let day = 1; day <= length; day += 1) {
+          cells.push({ day, month });
+        }
+        for (let day = 1; cells.length < 42; day += 1) {
+          cells.push({ day, month: month + 1 });
+        }
+
+        return cells;
+      }
+
+      const travel = document.getElementById("travel");
+      const travelCal = document.getElementById("travel-cal");
+      const monthSelect = travelCal.querySelector(".month-select");
+      const yearInput = travelCal.querySelector(".cur-year");
+      let shown = { year: 2026, month: 10 };
+
+      monthSelect.innerHTML = names
+        .map((name, index) => `<option value="${index}">${name}</option>`)
+        .join("");
+
+      function drawTravel() {
+        monthSelect.value = String(shown.month);
+        yearInput.value = String(shown.year);
+        travelCal.querySelector(".days").innerHTML = grid(shown.year, shown.month)
+          .map(
+            ({ day, month }) =>
+              `<span tabindex="-1" class="flatpickr-day${month === shown.month ? "" : " otherMonthDay"}" data-month="${month}">${day}</span>`,
+          )
+          .join("");
+      }
+
+      travel.addEventListener("click", () => {
+        travelCal.hidden = false;
+        drawTravel();
+      });
+      monthSelect.addEventListener("change", () => {
+        shown.month = Number(monthSelect.value);
+        drawTravel();
+      });
+      yearInput.addEventListener("input", () => {
+        shown.year = Number(yearInput.value);
+        drawTravel();
+      });
+      travelCal.querySelector(".flatpickr-prev-month").addEventListener("click", () => {
+        shown =
+          shown.month === 0
+            ? { year: shown.year - 1, month: 11 }
+            : { ...shown, month: shown.month - 1 };
+        drawTravel();
+      });
+      travelCal.querySelector(".flatpickr-next-month").addEventListener("click", () => {
+        shown =
+          shown.month === 11
+            ? { year: shown.year + 1, month: 0 }
+            : { ...shown, month: shown.month + 1 };
+        drawTravel();
+      });
+      travelCal.querySelector(".days").addEventListener("click", (event) => {
+        const cell = event.target.closest(".flatpickr-day");
+
+        if (cell && !cell.classList.contains("otherMonthDay")) {
+          travel.value = `${cell.textContent.padStart(2, "0")} ${short[shown.month]} ${shown.year}`;
+          travelCal.hidden = true;
+        }
+      });
+
+      const dob = document.getElementById("dob");
+      const dobCal = document.getElementById("dob-cal");
+      const dobMonth = document.getElementById("dob-month");
+      const dobYear = document.getElementById("dob-year");
+      const dobMonths = document.getElementById("dob-months");
+      const dobYears = document.getElementById("dob-years");
+      let born = { year: 2014, month: 11 };
+
+      function drawDob() {
+        dobMonth.textContent = short[born.month].toUpperCase();
+        dobYear.textContent = String(born.year);
+        const cells = grid(born.year, born.month);
+        const rows = [];
+
+        for (let row = 0; row < 6; row += 1) {
+          rows.push(
+            `<tr>${cells
+              .slice(row * 7, row * 7 + 7)
+              .map(
+                ({ day, month }) =>
+                  `<td class="${month === born.month ? "" : "muted"}">${day}</td>`,
+              )
+              .join("")}</tr>`,
+          );
+        }
+
+        document.getElementById("dob-days").innerHTML = rows.join("");
+      }
+
+      function list(box, values, pick) {
+        box.innerHTML = values.map((value) => `<div role="option">${value}</div>`).join("");
+        box.hidden = false;
+        box.onclick = (event) => {
+          const option = event.target.closest("[role=option]");
+
+          if (option) {
+            pick(option.textContent);
+            box.hidden = true;
+            drawDob();
+          }
+        };
+      }
+
+      dob.addEventListener("click", () => {
+        dobCal.hidden = false;
+        drawDob();
+      });
+      dobMonth.addEventListener("click", () =>
+        list(
+          dobMonths,
+          short.map((name) => name.toUpperCase()),
+          (value) => (born.month = short.map((name) => name.toUpperCase()).indexOf(value)),
+        ),
+      );
+      dobYear.addEventListener("click", () =>
+        list(
+          dobYears,
+          Array.from({ length: 160 }, (_, index) => String(2026 - index)),
+          (value) => (born.year = Number(value)),
+        ),
+      );
+      document.getElementById("dob-days").addEventListener("click", (event) => {
+        const cell = event.target.closest("td");
+
+        if (cell && !cell.classList.contains("muted")) {
+          dob.value = `${cell.textContent.padStart(2, "0")} ${short[born.month]} ${born.year}`;
+          dobCal.hidden = true;
+        }
+      });
+
+      document.getElementById("flights").innerHTML = [
+        ["06:30", "P4-7120"],
+        ["07:00", "P4-7124"],
+        ["08:35", "P4-7442"],
+        ["18:45", "P4-7128"],
+      ]
+        .map(
+          ([time, flight]) => `
+            <div class="card" data-flight="${flight}">
+              <strong>${time}</strong> Lagos (LOS) to Abuja (ABV) · ${flight}
+              <a href="#" class="fare">BEST OFFER From ₦ 116,400.00</a>
+              <a href="#" class="fare">From ₦ 287,800.00</a>
+            </div>`,
+        )
+        .join("");
+      document.getElementById("flights").addEventListener("click", (event) => {
+        const fare = event.target.closest(".fare");
+
+        if (fare) {
+          event.preventDefault();
+          document.getElementById("chosen").textContent =
+            `Chosen ${fare.closest(".card").dataset.flight}: ${fare.textContent}`;
+        }
+      });
+    </script>
+  </body>
+</html>

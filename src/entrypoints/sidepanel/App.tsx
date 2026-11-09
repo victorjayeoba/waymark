@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Composer } from "@/components/chat/Composer";
 import { ConfirmDialog } from "@/components/chat/ConfirmDialog";
+import { DetailsCard } from "@/components/chat/DetailsCard";
 import { Header } from "@/components/Header";
 import { MessageList } from "@/components/chat/MessageList";
 import { QuestionCard } from "@/components/chat/QuestionCard";
@@ -20,12 +21,14 @@ export function App() {
   const settings = useSettings();
   const claudeStatus = useClaudeLink({
     call: chat.handleClaudeCall,
+    cancel: chat.cancelClaudeCall,
     disconnect: chat.disconnectClaude,
   });
   const aiReady = settings.apiKey !== "" && settings.model !== "";
   const openRoutes = () => setView("routes");
   const openSettings = () => setView("settings");
   const readPage = () => void chat.readPage();
+  const questionDetails = chat.pendingQuestion?.question.details;
 
   function handleSubmit(text: string) {
     setDraft("");
@@ -67,7 +70,16 @@ export function App() {
             onOpenSettings={openSettings}
           />
           {chat.pendingConfirm ? <ConfirmDialog pending={chat.pendingConfirm} /> : null}
-          {chat.pendingQuestion ? <QuestionCard pending={chat.pendingQuestion} /> : null}
+          {chat.pendingQuestion && questionDetails ? (
+            <DetailsCard
+              key={questionDetails.map((detail) => detail.name).join()}
+              pending={chat.pendingQuestion}
+              details={questionDetails}
+            />
+          ) : null}
+          {chat.pendingQuestion && !questionDetails ? (
+            <QuestionCard pending={chat.pendingQuestion} />
+          ) : null}
           <Composer
             value={draft}
             running={chat.isRunning}

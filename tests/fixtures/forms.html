@@ -1,0 +1,182 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Passenger details</title>
+    <style>
+      body {
+        font-family: sans-serif;
+      }
+      .row {
+        display: flex;
+        gap: 16px;
+        margin-bottom: 16px;
+      }
+      .col {
+        width: 220px;
+      }
+      .stack {
+        position: relative;
+        height: 32px;
+      }
+      .stack input {
+        position: absolute;
+        inset: 0;
+        width: 200px;
+      }
+      [role="combobox"] {
+        border: 1px solid #888;
+        padding: 6px;
+        cursor: pointer;
+      }
+      .pop {
+        border: 1px solid #888;
+        max-height: 160px;
+        overflow: auto;
+      }
+      [role="option"] {
+        padding: 4px;
+        cursor: pointer;
+      }
+    </style>
+  </head>
+  <body>
+    <h1>Passenger details</h1>
+    <div class="row">
+      <div class="col">
+        <div class="label">First Name<span>*</span></div>
+        <div><input id="first" placeholder="Enter" autocomplete="new-password" /></div>
+      </div>
+      <div class="col">
+        <div class="label">Last Name<span>*</span></div>
+        <div><input id="last" placeholder="Enter" /></div>
+      </div>
+    </div>
+    <div class="row">
+      <div class="col">
+        <div class="label">Date of Birth*</div>
+        <div class="stack">
+          <input id="dob-hidden" placeholder="DD/MMM/YYYY" tabindex="-1" />
+          <input id="dob" placeholder="DD/MMM/YYYY" />
+        </div>
+      </div>
+      <div class="col">
+        <div class="label">Phone Number*</div>
+        <div class="iti"><input id="phone" type="tel" placeholder="Enter" value="+234 " /></div>
+      </div>
+    </div>
+    <div class="row">
+      <div class="col">
+        <div class="label">From</div>
+        <div id="from" role="combobox" aria-controls="airports" aria-expanded="false" tabindex="0">
+          Select an airport
+        </div>
+        <div id="airports-pop" class="pop" hidden>
+          <input id="airport-search" type="search" placeholder="Search airports" />
+          <div id="airports" role="listbox" aria-label="Airports"></div>
+        </div>
+      </div>
+      <div class="col">
+        <div class="label">Year</div>
+        <div id="year" role="combobox" aria-controls="years" aria-expanded="false" tabindex="0">
+          2014
+        </div>
+        <div id="years-pop" class="pop" hidden>
+          <div id="years" role="listbox" aria-label="Year"></div>
+        </div>
+      </div>
+    </div>
+    <script>
+      const phone = document.getElementById("phone");
+      const prefix = "+234 ";
+
+      phone.addEventListener("beforeinput", (event) => {
+        if (event.inputType === "insertText" && (event.data ?? "").length > 1) {
+          event.preventDefault();
+        }
+      });
+      phone.addEventListener("input", () => {
+        const national = phone.value
+          .slice(phone.value.startsWith(prefix) ? prefix.length : 0)
+          .replace(/\D/g, "")
+          .replace(/^0/, "");
+
+        phone.value = prefix + national;
+      });
+
+      const cities = [
+        "Abidjan ABJ",
+        "Abuja ABV",
+        "Accra ACC",
+        "Anambra ANA",
+        "Asaba ABB",
+        "Banjul BJL",
+        "Benin City BNI",
+        "Dakar DSS",
+        "Enugu ENU",
+        "Gombe GMO",
+        "Ibadan IBA",
+        "Kano KAN",
+        "Lagos LOS",
+        "Owerri QOW",
+        "Port Harcourt PHC",
+        "Warri QRW",
+      ];
+
+      function dropdown(id, popId, listId, values, search) {
+        const box = document.getElementById(id);
+        const pop = document.getElementById(popId);
+        const list = document.getElementById(listId);
+
+        function render(filter) {
+          const shown = filter
+            ? values.filter((value) => value.toLowerCase().includes(filter.toLowerCase()))
+            : values.slice(0, search ? 5 : values.length);
+
+          list.innerHTML = shown
+            .map(
+              (value) =>
+                `<div role="option" aria-selected="${box.textContent.trim() === value}">${value}</div>`,
+            )
+            .join("");
+        }
+
+        box.addEventListener("click", () => {
+          pop.hidden = !pop.hidden;
+          box.setAttribute("aria-expanded", String(!pop.hidden));
+          render("");
+
+          if (search && !pop.hidden) {
+            search.value = "";
+            search.focus();
+          }
+        });
+        search?.addEventListener("input", () => render(search.value));
+        list.addEventListener("click", (event) => {
+          const option = event.target.closest("[role=option]");
+
+          if (option) {
+            box.textContent = option.textContent;
+            pop.hidden = true;
+            box.setAttribute("aria-expanded", "false");
+          }
+        });
+      }
+
+      dropdown(
+        "from",
+        "airports-pop",
+        "airports",
+        cities,
+        document.getElementById("airport-search"),
+      );
+      dropdown(
+        "year",
+        "years-pop",
+        "years",
+        Array.from({ length: 60 }, (_, index) => String(2026 - index)),
+        null,
+      );
+    </script>
+  </body>
+</html>

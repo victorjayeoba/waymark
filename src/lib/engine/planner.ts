@@ -1,8 +1,10 @@
 import { chatJson } from "../ai/llm";
 import {
+  buildIntakeMessages,
   buildMatchMessages,
   buildPlanMessages,
   buildRepairMessages,
+  parseIntake,
   parseMatch,
   parsePlan,
   parseRepair,
@@ -10,7 +12,7 @@ import {
   type RepairChoice,
   type RepairInput,
 } from "./prompts";
-import type { Plan, Route, RouteMatch, Settings, Usage, WaitNotice } from "../types";
+import type { DetailRequest, Plan, Route, RouteMatch, Settings, Usage, WaitNotice } from "../types";
 
 export type PlanReply =
   | { kind: "plan"; plan: Plan; usage: Usage }
@@ -22,6 +24,9 @@ export type MatchReply =
 
 export type RepairReply =
   { kind: "repair"; choice: RepairChoice; usage: Usage } | { kind: "error"; error: string };
+
+export type IntakeReply =
+  { kind: "intake"; details: DetailRequest[]; usage: Usage } | { kind: "error"; error: string };
 
 export async function planNextStep(
   settings: Settings,
@@ -79,4 +84,20 @@ export async function repairStep(
     choice: choice.ok ? choice.data : { index: null, reason: choice.error },
     usage: reply.data.usage,
   };
+}
+
+export async function intakeDetails(
+  settings: Settings,
+  task: string,
+  onWait?: WaitNotice,
+): Promise<IntakeReply> {
+  const reply = await chatJson(settings, buildIntakeMessages(task), onWait);
+
+  if (!reply.ok) {
+    return { kind: "error", error: reply.error };
+  }
+
+  const details = parseIntake(reply.data.content);
+
+  return { kind: "intake", details: details.ok ? details.data : [], usage: reply.data.usage };
 }

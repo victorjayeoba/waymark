@@ -7,6 +7,7 @@ import type { ClaudeLinkStatus, ProviderId, Settings as SettingsValues } from "@
 import { ClaudeAccess } from "./ClaudeAccess";
 import { Logins } from "./Logins";
 import { Permissions } from "./Permissions";
+import { Sound } from "./Sound";
 
 type TestState =
   | { kind: "idle" }
@@ -157,6 +158,7 @@ export function Settings({ claudeStatus }: SettingsProps) {
         </div>
       </form>
       <Permissions />
+      <Sound />
       <Logins />
       <ClaudeAccess status={claudeStatus} />
     </main>

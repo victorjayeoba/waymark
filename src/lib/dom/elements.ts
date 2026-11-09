@@ -1,5 +1,14 @@
-import { fingerprintOf, resolve } from "./fingerprint";
-import { cleanText, collectInteractive, isDisabled, isVisible, labelOf } from "./page";
+import { isPhoneField, isReadOnlyField } from "./fields";
+import { fingerprintOf, resolve, sharedStart } from "./fingerprint";
+import {
+  cleanText,
+  collectInteractive,
+  isDisabled,
+  isVisible,
+  labelOf,
+  rowTextOf,
+  rowTexts,
+} from "./page";
 import { isCloseControl } from "./popups";
 import { waitFor } from "./wait";
 import type { Choice, DescribedElement, Fingerprint, Result, TargetResult } from "../types";
@@ -47,9 +56,16 @@ export function describeElementAt(index: number): Result<DescribedElement> {
     return missing(index);
   }
 
+  const row = rowTextOf(element, collectInteractive(document));
+
   return {
     ok: true,
-    data: { fingerprint: fingerprintOf(element), closeControl: isCloseControl(element) },
+    data: {
+      fingerprint: { ...fingerprintOf(element), ...(row !== "" ? { row } : {}) },
+      closeControl: isCloseControl(element),
+      ...(isReadOnlyField(element) ? { readOnly: true } : {}),
+      ...(isPhoneField(element) ? { phone: true } : {}),
+    },
   };
 }
 
@@ -79,17 +95,33 @@ export function choicesLike(fingerprint: Fingerprint): Result<Choice[]> {
     return selectChoices(fingerprint);
   }
 
-  const choices = collectInteractive(document)
+  const candidates = collectInteractive(document);
+  const rows = fingerprint.row ? rowTexts(candidates) : new Map<Element, string>();
+  const alike = candidates
     .filter((element) => isVisible(element) && !isDisabled(element))
     .map((element) => ({ element, described: fingerprintOf(element) }))
     .filter(
-      ({ described }) =>
+      ({ element, described }) =>
         described.role === fingerprint.role &&
         described.tag === fingerprint.tag &&
-        described.near === fingerprint.near,
+        described.near === fingerprint.near &&
+        (!fingerprint.row || rows.has(element)),
+    );
+  // In a list of rows, only the button most like the saved one (economy, not business) is offered
+  // once per row, named by its row.
+  const closest = Math.max(
+    ...alike.map(({ described }) => sharedStart(described.name, fingerprint.name)),
+  );
+  const choices = alike
+    .filter(
+      ({ described }) =>
+        !fingerprint.row || sharedStart(described.name, fingerprint.name) === closest,
     )
     .slice(0, maxChoices)
-    .map(({ element, described }) => ({ index: remember(element), name: described.name }));
+    .map(({ element, described }) => ({
+      index: remember(element),
+      name: rows.get(element) ?? described.name,
+    }));
 
   if (choices.length === 0) {
     return { ok: false, error: `There are no ${fingerprint.role} choices on this page.` };

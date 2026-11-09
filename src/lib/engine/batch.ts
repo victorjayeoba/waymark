@@ -1,15 +1,19 @@
 import type { AgentDeps, RunContext } from "./agent";
 import { handOff } from "./handoff";
-import { classifyRisk, confirmDescription, needsApproval, riskReason } from "./risk";
+import { classifyRisk, confirmDescription, isMoneyStep, needsApproval, riskReason } from "./risk";
 import { toPageAction } from "../memory/route-builder";
-import type { PlannedAction, RiskLevel, Snapshot } from "../types";
+import type { PageAction, PageInfo, PlannedAction, RiskLevel, Snapshot } from "../types";
 
 type BatchOutcome =
   | { kind: "ok" }
   | { kind: "failed" }
   | { kind: "handoff" }
   | { kind: "stopped" }
-  | { kind: "declined"; description: string };
+  | { kind: "declined"; description: string }
+  | { kind: "payment"; page: PageInfo };
+
+const afterPaymentNote =
+  "  Waymark stopped after the payment step and ran nothing after it. Read the page before going on.";
 
 export async function runBatch(
   actions: PlannedAction[],
@@ -49,7 +53,8 @@ export async function runBatch(
     }
 
     const description = confirmDescription(action, targetLine);
-    const approved = await context.deps.confirm({ description, reason: riskReason(targetLine) });
+    const reason = await approvalReason(context.deps, action, targetLine);
+    const approved = await context.deps.confirm({ description, reason });
 
     if (!approved) {
       return { kind: "declined", description };
@@ -60,9 +65,35 @@ export async function runBatch(
     if (performed.kind !== "ok") {
       return performed;
     }
+
+    if (isMoneyStep(action, targetLine)) {
+      return afterPayment(context, snapshot);
+    }
   }
 
   return flush();
+}
+
+export function pagePath(url: string): string {
+  try {
+    const parsed = new URL(url);
+
+    return `${parsed.host}${parsed.pathname}`;
+  } catch {
+    return url;
+  }
+}
+
+// Sites add extras (insurance, seats) before payment, so a money step shows the page's total.
+export async function approvalReason(
+  deps: AgentDeps,
+  action: PageAction,
+  targetLine: string | undefined,
+): Promise<string> {
+  const reason = riskReason(targetLine);
+  const total = isMoneyStep(action, targetLine) ? await deps.pageTotal() : null;
+
+  return total ? `${reason} The page shows a total of ${total}.` : reason;
 }
 
 export function repeatCount(context: RunContext): number {
@@ -79,6 +110,20 @@ export function repeatCount(context: RunContext): number {
   return count;
 }
 
+// Paying is the user's job, so nothing runs after an approved payment step. When it opened a new
+// page, that page is where the task ends; on the same page the AI reads it and decides.
+async function afterPayment(context: RunContext, before: Snapshot): Promise<BatchOutcome> {
+  const page = await context.deps.snapshot();
+
+  if (page.ok && pagePath(page.data.url) !== pagePath(before.url)) {
+    return { kind: "payment", page: { url: page.data.url, title: page.data.title } };
+  }
+
+  context.history.push(afterPaymentNote);
+
+  return { kind: "ok" };
+}
+
 async function perform(
   actions: PlannedAction[],
   risks: RiskLevel[],
@@ -93,8 +138,8 @@ async function perform(
   }
 
   const { steps } = report.data;
-  const handoff = steps.at(-1)?.handoff;
-  const performed = handoff ? steps.slice(0, -1) : steps;
+  const handedOff = steps.at(-1)?.handoff ? steps.at(-1) : undefined;
+  const performed = handedOff ? steps.slice(0, -1) : steps;
 
   for (const [position, step] of performed.entries()) {
     const id = deps.progress.start(step.label);
@@ -122,9 +167,16 @@ async function perform(
   }
 
   stats.actions += performed.length;
+  stats.failedActions += performed.filter((step) => !step.ok).length;
 
-  if (handoff) {
-    return (await handOff(context, handoff)) ? { kind: "handoff" } : { kind: "stopped" };
+  if (handedOff?.handoff) {
+    const reason = (handedOff.error ?? "the user does this").replace(/\.$/, "");
+
+    history.push(
+      `  ✗ ${handedOff.label}: not done by Waymark (${reason}), so the user takes over on the page.`,
+    );
+
+    return (await handOff(context, handedOff.handoff)) ? { kind: "handoff" } : { kind: "stopped" };
   }
 
   return performed.every((step) => step.ok) ? { kind: "ok" } : { kind: "failed" };

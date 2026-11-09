@@ -132,6 +132,31 @@ describe("resolve", () => {
     expect(resolve(second)?.textContent).toBe("Edit");
   });
 
+  it("picks the copy in the row that holds the wanted value, even when its text changed", () => {
+    const flights = (price: string) =>
+      ["06:30 P4-7120", "07:00 P4-7124", "08:35 P4-7442"]
+        .map(
+          (flight) =>
+            `<div class="card"><span>${flight}</span><a href="/fare">From ₦ ${price}</a><a href="/biz">Business ₦ 287,800</a></div>`,
+        )
+        .join("");
+    const fingerprint = {
+      role: "link",
+      name: "From ₦ 116,400.00",
+      tag: "a",
+      row: "07:00",
+    };
+
+    render(flights("116,400.00"));
+    expect(resolve(fingerprint)?.closest(".card")?.textContent).toContain("07:00");
+
+    render(flights("98,000.00"));
+    expect(resolve(fingerprint)?.textContent).toBe("From ₦ 98,000.00");
+    expect(resolve(fingerprint)?.closest(".card")?.textContent).toContain("07:00");
+
+    expect(resolve({ ...fingerprint, row: "21:00" })).toBeNull();
+  });
+
   it("finds unnamed icon buttons by position and role", () => {
     render(`<header><button><svg></svg></button><a href="/">Home</a></header>`);
     const icon = fingerprintOf(document.querySelector("button") as Element);

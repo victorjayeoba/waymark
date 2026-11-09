@@ -86,6 +86,10 @@ export function needsApproval(
   return !fullAccess || moneyRule.pattern.test(pressedTarget(action, targetLine));
 }
 
+export function isMoneyStep(action: PageAction, targetLine: string | undefined): boolean {
+  return moneyRule.pattern.test(pressedTarget(action, targetLine));
+}
+
 export function riskReason(targetLine: string | undefined): string {
   const target = targetLine ?? "";
   const rule = consequentialRules.find((candidate) => candidate.pattern.test(target));
@@ -114,6 +118,10 @@ export function confirmDescription(action: PageAction, targetLine: string | unde
 
   if (action.kind === "select") {
     return `choosing "${action.option}" in ${target}`;
+  }
+
+  if (action.kind === "pick_date") {
+    return `picking ${action.date} in ${target}`;
   }
 
   if (action.kind === "click_at") {

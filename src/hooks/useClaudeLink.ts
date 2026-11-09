@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState } from "react";
 import { claudeAccessItem } from "@/lib/ai/settings";
-import { parseClaudeCall } from "@/lib/messages";
+import { parseClaudeCall, parseClaudeCancel } from "@/lib/messages";
 import { useStoredFlag } from "./useStoredFlag";
 import type { ClaudeCall, ClaudeLinkStatus, ClaudeReply } from "@/lib/types";
 
 type ClaudeHandlers = {
   call: (call: ClaudeCall) => Promise<ClaudeReply>;
+  cancel: (id: string) => void;
   disconnect: () => void;
 };
 
@@ -40,6 +41,13 @@ export function useClaudeLink(handlers: ClaudeHandlers): ClaudeLinkStatus {
 
         if (call) {
           void answer(current, call, latest.current.call);
+          return;
+        }
+
+        const cancelledId = parseClaudeCancel(event.data);
+
+        if (cancelledId) {
+          latest.current.cancel(cancelledId);
         }
       };
       current.onclose = () => {

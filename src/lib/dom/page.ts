@@ -1,3 +1,4 @@
+import { calendarDayDetail, calendarDays } from "./calendar";
 import type { Snapshot } from "../types";
 
 export type SnapshotResult = {
@@ -12,6 +13,25 @@ const maxHrefLength = 60;
 const maxOptions = 8;
 const maxMessages = 5;
 const maxMessageLength = 120;
+const maxListOptions = 12;
+const maxRowLength = 80;
+const listContext = 5;
+const sameBoxTolerance = 2;
+const maxLabelDepth = 3;
+const maxLabelLength = 40;
+const labelMarks = /^[\s*:]*$/;
+const trailingMarks = /[\s*:]+$/;
+const notLabelSelector = "select, option, button, script, style, [role=option], [role=listbox]";
+const labelBreakSelector = [
+  "input:not([type=hidden])",
+  "select",
+  "textarea",
+  "button",
+  "a[href]",
+  ...["combobox", "textbox", "listbox", "checkbox", "radio", "button", "link", "tab", "option"].map(
+    (role) => `[role=${role}]`,
+  ),
+].join(",");
 
 const interactiveSelector = [
   "a[href]",
@@ -54,16 +74,21 @@ export function collectInteractive(doc: Document = document): Element[] {
     (element) => isVisible(element) && !isNestedInteractive(element),
   );
 
-  return visible.filter((element) => !isGenericWrapper(element, visible));
+  return visible.filter(
+    (element) => !isGenericWrapper(element, visible) && !isHiddenTwin(element, visible),
+  );
 }
 
+// The cap keeps what is on screen, but numbers follow the page so they don't reshuffle on scroll.
 export function buildSnapshot(doc: Document = document): SnapshotResult {
-  const candidates = collectInteractive(doc);
-  const ordered = [
-    ...candidates.filter(isInViewport),
-    ...candidates.filter((element) => !isInViewport(element)),
+  const { kept, lists } = collapseLongLists(withCalendarDays(collectInteractive(doc), doc));
+  const prioritized = [
+    ...kept.filter(isInViewport),
+    ...kept.filter((element) => !isInViewport(element)),
   ];
-  const elements = ordered.slice(0, maxElements);
+  const chosen = new Set(prioritized.slice(0, maxElements));
+  const elements = kept.filter((element) => chosen.has(element));
+  const rows = rowTexts(elements);
 
   return {
     elements,
@@ -72,10 +97,63 @@ export function buildSnapshot(doc: Document = document): SnapshotResult {
       title: doc.title,
       headings: collectHeadings(doc),
       messages: collectMessages(doc),
-      elements: elements.map((element, index) => describeElement(element, index)),
-      omitted: ordered.length - elements.length,
+      ...(lists.length > 0 ? { lists } : {}),
+      elements: elements.map((element, index) =>
+        describeElement(element, index, rows.get(element)),
+      ),
+      omitted: kept.length - elements.length,
     },
   };
+}
+
+// Lists of results often repeat the same button in every row ("Select", "BEST OFFER From ₦…"),
+// so each copy gets the text of its own row: the largest box around it that holds no other copy.
+export function rowTexts(elements: Element[]): Map<Element, string> {
+  const groups = new Map<string, Element[]>();
+
+  for (const element of elements) {
+    const key = `${roleOf(element)}|${nameOf(element)}`;
+
+    groups.set(key, [...(groups.get(key) ?? []), element]);
+  }
+
+  const rows = new Map<Element, string>();
+
+  for (const group of groups.values()) {
+    if (group.length < 2) {
+      continue;
+    }
+
+    for (const element of group) {
+      rows.set(element, rowText(element, group));
+    }
+  }
+
+  return rows;
+}
+
+export function rowTextOf(element: Element, candidates: Element[]): string {
+  const others = candidates.filter((candidate) => candidate !== element);
+
+  return rowTexts([element, ...others]).get(element) ?? "";
+}
+
+function rowText(element: Element, copies: Element[]): string {
+  const holdsCopy = (box: Element) => copies.some((copy) => copy !== element && box.contains(copy));
+  let row = element;
+
+  while (row.parentElement && row.parentElement !== element.ownerDocument.body) {
+    if (holdsCopy(row.parentElement)) {
+      break;
+    }
+
+    row = row.parentElement;
+  }
+
+  const own = cleanText(visibleText(element));
+  const text = cleanText(cleanText(visibleText(row)).replace(own, " "));
+
+  return truncate(text, maxRowLength);
 }
 
 export function formatSnapshot(snapshot: Snapshot): string {
@@ -87,6 +165,10 @@ export function formatSnapshot(snapshot: Snapshot): string {
 
   if (snapshot.messages && snapshot.messages.length > 0) {
     lines.push("Messages:", ...snapshot.messages.map((message) => `  ${message}`));
+  }
+
+  if (snapshot.lists && snapshot.lists.length > 0) {
+    lines.push("Lists:", ...snapshot.lists.map((list) => `  ${list}`));
   }
 
   lines.push("Elements:", ...snapshot.elements);
@@ -136,6 +218,113 @@ function isGenericWrapper(element: Element, candidates: Element[]): boolean {
   return candidates.some((other) => other !== element && element.contains(other));
 }
 
+// Some date and phone widgets stack two inputs in the same box; only the one on top gets the input.
+function isHiddenTwin(element: Element, candidates: Element[]): boolean {
+  if (!isTextEntry(element)) {
+    return false;
+  }
+
+  const box = element.getBoundingClientRect();
+  const top = element.ownerDocument.elementFromPoint(
+    box.left + box.width / 2,
+    box.top + box.height / 2,
+  );
+
+  if (!top || top === element || element.contains(top)) {
+    return false;
+  }
+
+  return candidates.some(
+    (other) =>
+      other !== element &&
+      isTextEntry(other) &&
+      other.contains(top) &&
+      sameBox(box, other.getBoundingClientRect()),
+  );
+}
+
+function isStackedOn(other: Element, element: Element): boolean {
+  return (
+    isTextEntry(other) && sameBox(other.getBoundingClientRect(), element.getBoundingClientRect())
+  );
+}
+
+function sameBox(first: DOMRect, second: DOMRect): boolean {
+  return (
+    first.width > 0 &&
+    first.height > 0 &&
+    Math.abs(first.left - second.left) <= sameBoxTolerance &&
+    Math.abs(first.top - second.top) <= sameBoxTolerance &&
+    Math.abs(first.right - second.right) <= sameBoxTolerance &&
+    Math.abs(first.bottom - second.bottom) <= sameBoxTolerance
+  );
+}
+
+function withCalendarDays(interactive: Element[], doc: Document): Element[] {
+  const known = new Set(interactive);
+  const days = calendarDays(doc).filter((day) => !known.has(day));
+
+  if (days.length === 0) {
+    return interactive;
+  }
+
+  return [...interactive, ...days].sort((first, second) =>
+    first.compareDocumentPosition(second) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1,
+  );
+}
+
+// Long option lists (years, countries) would fill the summary, so only the options around the
+// selected one are listed; select finds any option by its text.
+function collapseLongLists(candidates: Element[]): { kept: Element[]; lists: string[] } {
+  const groups = new Map<Element, Element[]>();
+
+  for (const element of candidates) {
+    const isOption = roleOf(element) === "option" && calendarDayDetail(element) === null;
+    const list = isOption ? optionList(element) : null;
+
+    if (list) {
+      groups.set(list, [...(groups.get(list) ?? []), element]);
+    }
+  }
+
+  const dropped = new Set<Element>();
+  const lists: string[] = [];
+
+  for (const [list, options] of groups) {
+    if (options.length <= maxListOptions) {
+      continue;
+    }
+
+    const selected = Math.max(0, options.findIndex(isSelectedOption));
+    const start = Math.max(0, selected - listContext);
+    const shown = new Set(options.slice(start, start + listContext * 2 + 1));
+
+    options.filter((option) => !shown.has(option)).forEach((option) => dropped.add(option));
+    lists.push(listSummary(list, options, shown.size));
+  }
+
+  return { kept: candidates.filter((element) => !dropped.has(element)), lists };
+}
+
+function optionList(option: Element): Element | null {
+  return option.closest("[role=listbox]") ?? option.parentElement;
+}
+
+function isSelectedOption(option: Element): boolean {
+  return (
+    option.getAttribute("aria-selected") === "true" ||
+    option.getAttribute("aria-checked") === "true"
+  );
+}
+
+function listSummary(list: Element, options: Element[], shown: number): string {
+  const name = roleOf(list) === "listbox" ? labelOf(list) : "A list";
+  const first = nameOf(options[0] ?? list);
+  const last = nameOf(options.at(-1) ?? list);
+
+  return `${name} has ${options.length} options, from "${first}" to "${last}"; ${shown} are listed. Use select on its combobox with the option text.`;
+}
+
 function visibleText(element: Element): string {
   const parts: string[] = [];
   const walker = element.ownerDocument.createTreeWalker(element, NodeFilter.SHOW_TEXT);
@@ -176,10 +365,14 @@ export function labelOf(element: Element): string {
   return `${roleOf(element)} ${name === "" ? "(no name)" : JSON.stringify(name)}`;
 }
 
-function describeElement(element: Element, index: number): string {
+function describeElement(element: Element, index: number, row = ""): string {
   const role = roleOf(element);
   const name = nameOf(element);
   const details = detailsOf(element, role, name);
+
+  if (row !== "") {
+    details.push(`row=${JSON.stringify(row)}`);
+  }
   const suffix = details.length > 0 ? ` ${details.join(" ")}` : "";
 
   return `[${index}] ${labelOf(element)}${suffix}`;
@@ -240,10 +433,81 @@ export function nameOf(element: Element): string {
     formLabelText(element) ||
     buttonValueText(element) ||
     contentText(element) ||
+    visualLabel(element).text ||
     cleanText(element.getAttribute("title")) ||
     cleanText(element.getAttribute("placeholder"));
 
   return truncate(name, maxNameLength);
+}
+
+// Many sites put a field's label in a plain div or span above it instead of a <label>, so this
+// takes the nearest short text before the field that no other field sits between.
+function visualLabel(element: Element): { text: string; starred: boolean } {
+  const none = { text: "", starred: false };
+  const isField = element instanceof HTMLSelectElement || isTextEntry(element);
+
+  if (!(isField && isFormControl(element)) && roleOf(element) !== "combobox") {
+    return none;
+  }
+
+  let container = element.parentElement;
+
+  for (let depth = 0; container && depth < maxLabelDepth; depth += 1) {
+    const label = textBefore(container, element);
+
+    if (label.text !== "") {
+      return label;
+    }
+
+    const others = Array.from(container.querySelectorAll(labelBreakSelector)).filter(
+      (other) => !element.contains(other) && !isStackedOn(other, element),
+    );
+
+    if (others.length > 0) {
+      return none;
+    }
+
+    container = container.parentElement;
+  }
+
+  return none;
+}
+
+function textBefore(container: Element, element: Element): { text: string; starred: boolean } {
+  const walker = element.ownerDocument.createTreeWalker(
+    container,
+    NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT,
+  );
+  let text = "";
+  let starred = false;
+
+  for (let node = walker.nextNode(); node && node !== element; node = walker.nextNode()) {
+    if (node instanceof Element) {
+      if (node.matches(labelBreakSelector) && !isStackedOn(node, element)) {
+        text = "";
+        starred = false;
+      }
+
+      continue;
+    }
+
+    const parent = node.parentElement;
+
+    if (!parent || parent.closest(notLabelSelector) || !parent.checkVisibility()) {
+      continue;
+    }
+
+    const chunk = cleanText(node.textContent);
+
+    if (labelMarks.test(chunk)) {
+      starred ||= chunk.includes("*");
+    } else if (chunk !== "") {
+      text = chunk.replace(trailingMarks, "");
+      starred = chunk.endsWith("*");
+    }
+  }
+
+  return text.length <= maxLabelLength ? { text, starred } : { text: "", starred: false };
 }
 
 function labelledByText(element: Element): string {
@@ -320,6 +584,12 @@ function textWithoutControls(label: HTMLLabelElement): string {
 function detailsOf(element: Element, role: string, name: string): string[] {
   const details: string[] = [];
   const placeholder = cleanText(element.getAttribute("placeholder"));
+  const label = role === "combobox" && !isFormControl(element) ? visualLabel(element).text : "";
+
+  // A custom dropdown is named by the value it shows; its label is added so the AI knows the field.
+  if (label !== "" && label !== name) {
+    details.push(`label=${JSON.stringify(label)}`);
+  }
 
   if (element instanceof HTMLInputElement && !["checkbox", "radio"].includes(element.type)) {
     if (!["text", "submit", "button", "reset", "image"].includes(element.type)) {
@@ -367,6 +637,22 @@ function detailsOf(element: Element, role: string, name: string): string[] {
 
   if (isDisabled(element)) {
     details.push("disabled");
+  }
+
+  if (isRequired(element)) {
+    details.push("required");
+  }
+
+  const day = calendarDayDetail(element);
+
+  if (day) {
+    details.push(day);
+  }
+
+  const position = viewportPosition(element);
+
+  if (position) {
+    details.push(position);
   }
 
   const href = hrefOf(element);
@@ -520,6 +806,29 @@ function isContentEditable(element: Element): boolean {
   const value = element.getAttribute("contenteditable");
 
   return value === "" || value === "true";
+}
+
+function isRequired(element: Element): boolean {
+  if (element.getAttribute("aria-required") === "true") {
+    return true;
+  }
+
+  if (isFormControl(element) && element.required) {
+    return true;
+  }
+
+  return visualLabel(element).starred;
+}
+
+function viewportPosition(element: Element): "above" | "below" | null {
+  const rect = element.getBoundingClientRect();
+  const height = element.ownerDocument.defaultView?.innerHeight ?? 0;
+
+  if (rect.bottom <= 0) {
+    return "above";
+  }
+
+  return rect.top >= height ? "below" : null;
 }
 
 export function isDisabled(element: Element): boolean {

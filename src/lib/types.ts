@@ -25,6 +25,7 @@ export type PageAction =
   | { kind: "click"; index: number }
   | { kind: "type"; index: number; text: string }
   | { kind: "select"; index: number; option: string }
+  | { kind: "pick_date"; index: number; date: string }
   | { kind: "press"; key: KeyName }
   | { kind: "scroll"; direction: ScrollDirection }
   | { kind: "goto"; url: string }
@@ -49,7 +50,7 @@ export type CheckResult = {
 
 export type PlanStatus = "continue" | "done" | "stuck" | "ask" | "handoff";
 
-export type HandoffKind = "captcha" | "sign_in" | "code";
+export type HandoffKind = "captcha" | "sign_in" | "code" | "fill";
 
 export type Plan = {
   thought: string;
@@ -80,6 +81,7 @@ export type TaskStats = {
   skippedSteps: number;
   closedPopups: number;
   handoffs: number;
+  failedActions: number;
 };
 
 export type TaskOutcome = "success" | "stuck" | "failed" | "stopped" | "declined";
@@ -150,11 +152,12 @@ export type RunLog = {
   skippedSteps: number;
   closedPopups: number;
   handoffs: number;
+  failedActions?: number;
   driver?: "claude";
 };
 
 export type ClaudeTool =
-  "start_task" | "replay_route" | "read_page" | "look" | "act" | "finish_task";
+  "start_task" | "replay_route" | "read_page" | "look" | "act" | "ask_user" | "finish_task";
 
 export type ClaudeImage = {
   mimeType: string;
@@ -191,18 +194,34 @@ export type QuestionOption = {
   label: string;
 };
 
+export type DetailKind = "text" | "email" | "tel" | "date";
+
+export type DetailRequest = {
+  name: string;
+  label: string;
+  kind: DetailKind;
+};
+
+export type GivenDetail = DetailRequest & {
+  value?: string;
+};
+
 export type Question = {
   text: string;
   detail: string;
   options: QuestionOption[];
   continueLabel?: string;
+  details?: DetailRequest[];
+  canSelfFill?: boolean;
 };
 
 export type Answer =
   | { kind: "option"; option: QuestionOption }
   | { kind: "text"; text: string }
+  | { kind: "details"; values: Record<string, string>; selfFill: string[] }
   | { kind: "stop" }
-  | { kind: "continue" };
+  | { kind: "continue" }
+  | { kind: "cancelled" };
 
 export type SecretKind = "password" | "code";
 
@@ -219,6 +238,7 @@ export type SavedLogin = {
 export type Snapshot = PageInfo & {
   headings: string[];
   messages?: string[];
+  lists?: string[];
   elements: string[];
   omitted: number;
 };
@@ -297,6 +317,71 @@ export type ChoicesRequest = {
   fingerprint: Fingerprint;
 };
 
+export type TypedRequest = {
+  type: "typed";
+  index: number;
+  text: string;
+};
+
+export type FindOptionRequest = {
+  type: "find-option";
+  index: number;
+  option: string;
+  waitMilliseconds: number;
+};
+
+export type SelectResult = Result<{ label: string }> | { ok: false; error: string; custom: true };
+
+export type OptionResult =
+  | { ok: true; data: { index: number; text: string; list: string } }
+  | { ok: false; error: string; searchable: boolean };
+
+export type CalendarStepRequest = {
+  type: "calendar-step";
+  index: number;
+  date: string;
+  useArrows: boolean;
+};
+
+export type DateShownRequest = {
+  type: "date-shown";
+  index: number;
+  date: string;
+};
+
+export type CalendarStep =
+  | { kind: "done" }
+  | { kind: "open" }
+  | { kind: "day"; index: number }
+  | { kind: "changed"; shown: number }
+  | { kind: "select"; index: number; option: string; shown: number }
+  | { kind: "arrow"; index: number; shown: number }
+  | { kind: "error"; error: string };
+
+export type SelectTextRequest = {
+  type: "select-text";
+  index: number;
+};
+
+export type PhoneTextRequest = {
+  type: "phone-text";
+  index: number;
+  text: string;
+};
+
+export type TotalRequest = {
+  type: "total";
+};
+
+export type FieldPhase = "remember" | "compare";
+
+export type FieldsRequest = {
+  type: "fields";
+  phase: FieldPhase;
+};
+
+export type TypedState = "matches" | "differs" | "empty";
+
 export type ContentRequest =
   | SnapshotRequest
   | LocateRequest
@@ -310,7 +395,15 @@ export type ContentRequest =
   | ViewportRequest
   | PointRequest
   | ChoicesRequest
-  | CloseControlRequest;
+  | CloseControlRequest
+  | TypedRequest
+  | FindOptionRequest
+  | CalendarStepRequest
+  | DateShownRequest
+  | SelectTextRequest
+  | PhoneTextRequest
+  | TotalRequest
+  | FieldsRequest;
 
 export type TabTarget = {
   tabId?: number;
@@ -337,6 +430,8 @@ export type PanelRequest =
   | (PointRequest & TabTarget)
   | (ChoicesRequest & TabTarget)
   | (CloseControlRequest & TabTarget)
+  | (FieldsRequest & TabTarget)
+  | (TotalRequest & TabTarget)
   | RunActionsRequest
   | ReleaseRequest
   | ScreenshotRequest;
@@ -356,6 +451,8 @@ export type DescribedElement = {
   fingerprint: Fingerprint;
   closeControl: boolean;
   secret?: SecretKind;
+  readOnly?: boolean;
+  phone?: boolean;
 };
 
 export type InputMethod = "debugger" | "synthetic" | "page";
@@ -368,7 +465,7 @@ export type ActionStepResult = {
   fingerprint?: Fingerprint;
   closeControl?: boolean;
   blocked?: boolean;
-  handoff?: Exclude<HandoffKind, "captcha">;
+  handoff?: Exclude<HandoffKind, "captcha" | "fill">;
   secret?: SecretKind;
 };
 
@@ -380,7 +477,10 @@ export type ActionReport = {
 export type ContentResponses = {
   snapshot: Snapshot;
   locate: LocateResult;
-  select: Result<{ label: string }>;
+  select: SelectResult;
+  "find-option": OptionResult;
+  "calendar-step": CalendarStep;
+  "date-shown": boolean;
   scroll: Result<{ label: string }>;
   settle: PageInfo;
   synthetic: Result<{ label: string }>;
@@ -391,6 +491,11 @@ export type ContentResponses = {
   point: Result<{ label: string }>;
   choices: Result<Choice[]>;
   "close-control": Result<TargetResult>;
+  typed: TypedState;
+  "select-text": boolean;
+  "phone-text": string | null;
+  total: string | null;
+  fields: string[];
 };
 
 export type PanelResponses = {
@@ -403,6 +508,8 @@ export type PanelResponses = {
   point: Result<{ label: string }>;
   choices: Result<Choice[]>;
   "close-control": Result<TargetResult>;
+  fields: Result<string[]>;
+  total: Result<string | null>;
 };
 
 export type FingerprintAttributes = {
@@ -422,6 +529,7 @@ export type Fingerprint = {
   attrs?: FingerprintAttributes;
   css?: string;
   near?: string;
+  row?: string;
 };
 
 export type ActiveTab = {

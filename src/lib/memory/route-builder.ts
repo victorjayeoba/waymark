@@ -63,7 +63,7 @@ export function buildRoute(input: BuildRouteInput): Route | null {
   };
   const allSteps = [
     ...replayed,
-    ...input.steps.map((step) => templateStep(step, values, nextUnnamed)),
+    ...input.steps.map((step) => withoutRowText(templateStep(step, values, nextUnnamed))),
   ];
   const steps = allSteps.slice(0, allSteps.findLastIndex((step) => !step.optional) + 1);
   const done = templateCheck(input.check, values);
@@ -96,7 +96,7 @@ export function repairedStep(
   const [blank, ...otherBlanks] = new Set(blanksIn(fingerprintTexts(step.fingerprint)));
 
   if (blank === undefined) {
-    return { ...step, fingerprint };
+    return withoutRowText({ ...step, fingerprint });
   }
 
   const value = values[blank];
@@ -237,6 +237,12 @@ function templateStep(step: RecordedStep, values: Values, nextUnnamed: () => str
     return { ...step, action: { ...action, option: `{${blank}}` } };
   }
 
+  if (action.kind === "pick_date" && blank) {
+    values[blank] ??= action.date;
+
+    return { ...step, action: { ...action, date: `{${blank}}` } };
+  }
+
   if (action.kind === "click" && blank && value && step.fingerprint) {
     const templated = templateFingerprint(step.fingerprint, blank, value);
 
@@ -261,8 +267,9 @@ function templateFingerprint(
 ): Fingerprint | null {
   const contains = (text: string) => valuePattern(value, "iu").test(text);
   const swap = (text: string) => text.replace(valuePattern(value), `{${blank}}`);
+  const named = contains(fingerprint.name) || contains(fingerprint.text ?? "");
 
-  if (!contains(fingerprint.name) && !contains(fingerprint.text ?? "")) {
+  if (!named && !contains(fingerprint.row ?? "")) {
     return null;
   }
 
@@ -281,7 +288,21 @@ function templateFingerprint(
     text: fingerprint.text ? swap(fingerprint.text) : undefined,
     attrs: Object.keys(attrs).length > 0 ? attrs : undefined,
     near: fingerprint.near,
+    row: named ? undefined : `{${blank}}`,
   };
+}
+
+// Privacy: a row's text is page content, so a route keeps a row only as the blank it was picked by.
+function withoutRowText(step: RouteStep): RouteStep {
+  const row = step.fingerprint?.row;
+
+  if (!step.fingerprint || row === undefined || /^\{[a-z][\w-]*\}$/i.test(row)) {
+    return step;
+  }
+
+  const { row: _row, ...fingerprint } = step.fingerprint;
+
+  return { ...step, fingerprint };
 }
 
 function templateCheck(check: Check, values: Values): Check {
@@ -348,6 +369,10 @@ function fillAction(action: PageAction, values: Values): PageAction {
     return { ...action, option: fillText(action.option, values) };
   }
 
+  if (action.kind === "pick_date") {
+    return { ...action, date: fillText(action.date, values) };
+  }
+
   if (action.kind === "goto") {
     return { ...action, url: fillText(action.url, values) };
   }
@@ -369,6 +394,7 @@ function fillFingerprint(fingerprint: Fingerprint, values: Values): Fingerprint 
     name: fillText(fingerprint.name, values),
     text: fingerprint.text ? fillText(fingerprint.text, values) : undefined,
     attrs: fingerprint.attrs ? attrs : undefined,
+    row: fingerprint.row ? fillText(fingerprint.row, values) : undefined,
   };
 }
 
@@ -427,6 +453,10 @@ function stepTexts(step: RouteStep): string[] {
     return [action.option, ...texts];
   }
 
+  if (action.kind === "pick_date") {
+    return [action.date, ...texts];
+  }
+
   if (action.kind === "goto") {
     return [action.url, ...texts];
   }
@@ -443,7 +473,7 @@ function fingerprintTexts(fingerprint: Fingerprint | undefined): string[] {
     (attribute): attribute is string => typeof attribute === "string",
   );
 
-  return [fingerprint.name, fingerprint.text ?? "", ...attributes];
+  return [fingerprint.name, fingerprint.text ?? "", fingerprint.row ?? "", ...attributes];
 }
 
 function blanksIn(texts: string[]): string[] {
@@ -458,6 +488,6 @@ function valuePattern(value: string, flags = "giu"): RegExp {
   return new RegExp(`(?<![\\p{L}\\p{N}])${escaped}(?![\\p{L}\\p{N}])`, flags);
 }
 
-function escapeRegExp(text: string): string {
+export function escapeRegExp(text: string): string {
   return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }

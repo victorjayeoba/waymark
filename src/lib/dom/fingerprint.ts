@@ -1,4 +1,12 @@
-import { cleanText, collectInteractive, contentText, nameOf, roleOf, truncate } from "./page";
+import {
+  cleanText,
+  collectInteractive,
+  contentText,
+  nameOf,
+  roleOf,
+  rowTexts,
+  truncate,
+} from "./page";
 import type { Fingerprint, FingerprintAttributes } from "../types";
 
 type Candidate = {
@@ -83,6 +91,17 @@ export function resolve(fingerprint: Fingerprint, doc: Document = document): Ele
     );
   }
 
+  // Fields once named by their placeholder are now named by the label shown above them, so routes
+  // saved before that still find them by placeholder.
+  if (attrs.placeholder) {
+    strategies.push(
+      ({ element }) =>
+        element.tagName.toLowerCase() === fingerprint.tag &&
+        truncate(cleanText(element.getAttribute("placeholder")), maxTextLength) ===
+          attrs.placeholder,
+    );
+  }
+
   const cssMatches = new Set(fingerprint.css ? safeQueryAll(doc, fingerprint.css) : []);
 
   if (fingerprint.name === "" && cssMatches.size > 0) {
@@ -92,8 +111,22 @@ export function resolve(fingerprint: Fingerprint, doc: Document = document): Ele
     );
   }
 
+  // A row step names its row by the request's value; its button text (often a price) may have
+  // changed, so any element of the same kind in that row is a last resort.
+  if (fingerprint.row) {
+    strategies.push(
+      ({ element, role }) =>
+        role === fingerprint.role && element.tagName.toLowerCase() === fingerprint.tag,
+    );
+  }
+
+  const rows = fingerprint.row
+    ? rowTexts(candidates.map((candidate) => candidate.element))
+    : new Map<Element, string>();
+
   for (const strategy of strategies) {
-    const found = pickUnique(candidates.filter(strategy), fingerprint.near, cssMatches);
+    const matches = inRow(candidates.filter(strategy), fingerprint, rows);
+    const found = pickUnique(matches, fingerprint.near, cssMatches);
 
     if (found) {
       return found;
@@ -101,6 +134,31 @@ export function resolve(fingerprint: Fingerprint, doc: Document = document): Ele
   }
 
   return null;
+}
+
+function inRow(matches: Candidate[], fingerprint: Fingerprint, rows: Map<Element, string>) {
+  const wanted = fingerprint.row?.toLowerCase();
+
+  if (!wanted || matches.length <= 1) {
+    return matches;
+  }
+
+  const sameRow = matches.filter((match) =>
+    (rows.get(match.element) ?? "").toLowerCase().includes(wanted),
+  );
+  const closest = Math.max(...sameRow.map((match) => sharedStart(match.name, fingerprint.name)));
+
+  return sameRow.filter((match) => sharedStart(match.name, fingerprint.name) === closest);
+}
+
+export function sharedStart(first: string, second: string): number {
+  let length = 0;
+
+  while (length < first.length && first[length] === second[length]) {
+    length += 1;
+  }
+
+  return length;
 }
 
 function describe(element: Element): Candidate {

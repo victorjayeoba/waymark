@@ -22,6 +22,14 @@ const contentRequestTypes = new Set([
   "point",
   "choices",
   "close-control",
+  "typed",
+  "find-option",
+  "calendar-step",
+  "date-shown",
+  "select-text",
+  "phone-text",
+  "total",
+  "fields",
 ]);
 const panelRequestTypes = new Set([
   "snapshot",
@@ -33,6 +41,8 @@ const panelRequestTypes = new Set([
   "point",
   "choices",
   "close-control",
+  "fields",
+  "total",
 ]);
 const claudeTools = new Set([
   "start_task",
@@ -40,6 +50,7 @@ const claudeTools = new Set([
   "read_page",
   "look",
   "act",
+  "ask_user",
   "finish_task",
 ]);
 
@@ -60,17 +71,7 @@ export function isPanelRequest(value: unknown): value is PanelRequest {
 }
 
 export function parseClaudeCall(text: unknown): ClaudeCall | null {
-  if (typeof text !== "string") {
-    return null;
-  }
-
-  let value: unknown;
-
-  try {
-    value = JSON.parse(text);
-  } catch {
-    return null;
-  }
+  const value = parseJsonText(text);
 
   if (
     !isObject(value) ||
@@ -84,6 +85,14 @@ export function parseClaudeCall(text: unknown): ClaudeCall | null {
   }
 
   return value as ClaudeCall;
+}
+
+export function parseClaudeCancel(text: unknown): string | null {
+  const value = parseJsonText(text);
+
+  return isObject(value) && value.type === "cancel" && typeof value.id === "string"
+    ? value.id
+    : null;
 }
 
 export async function requestFromPage<T extends PanelRequest>(
@@ -102,6 +111,18 @@ export async function askTab<T extends ContentRequest>(
     await browser.scripting.executeScript({ target: { tabId }, files: [contentScriptFile] });
 
     return await browser.tabs.sendMessage(tabId, request);
+  }
+}
+
+function parseJsonText(text: unknown): unknown {
+  if (typeof text !== "string") {
+    return null;
+  }
+
+  try {
+    return JSON.parse(text);
+  } catch {
+    return null;
   }
 }
 

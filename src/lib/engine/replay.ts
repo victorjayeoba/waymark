@@ -2,7 +2,8 @@ import type { AgentDeps, RunContext } from "./agent";
 import { askForStepChoices, askForTypedValues } from "./ask";
 import { handOff } from "./handoff";
 import { clearBlocker } from "./popups";
-import { classifyRisk, confirmDescription, needsApproval, riskReason } from "./risk";
+import { approvalReason } from "./batch";
+import { classifyRisk, confirmDescription, needsApproval } from "./risk";
 import { fillCheck, fillStep, isStartPage, repairedStep } from "../memory/route-builder";
 import { delay } from "../dom/wait";
 import type {
@@ -251,7 +252,8 @@ async function replayStep(
 
   if (needsApproval(action, target?.line, risk, deps.fullAccess)) {
     const description = confirmDescription(action, target?.line);
-    const approved = await deps.confirm({ description, reason: riskReason(target?.line) });
+    const reason = await approvalReason(deps, action, target?.line);
+    const approved = await deps.confirm({ description, reason });
 
     if (!approved) {
       return { kind: "declined", description };

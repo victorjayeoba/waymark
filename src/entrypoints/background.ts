@@ -64,6 +64,14 @@ async function handlePanelRequest(request: PanelRequest): Promise<Result<unknown
       return await askTab(tabId, { type: "point", x: request.x, y: request.y });
     }
 
+    if (request.type === "total") {
+      return { ok: true, data: await askTab(tabId, { type: "total" }) };
+    }
+
+    if (request.type === "fields") {
+      return { ok: true, data: await askTab(tabId, { type: "fields", phase: request.phase }) };
+    }
+
     if (request.type === "check") {
       return { ok: true, data: await askTab(tabId, { type: "check", check: request.check }) };
     }

@@ -2,6 +2,7 @@ import { useRef, useState } from "react";
 import { browser } from "#imports";
 import { type ConfirmRequest, type Progress, runTask, withoutAi } from "@/lib/engine/agent";
 import { fillKnownBlanks } from "@/lib/memory/route-builder";
+import { playChime } from "@/lib/browser/chime";
 import { parseCommands } from "@/lib/browser/commands";
 import { requestFromPage } from "@/lib/messages";
 import { formatSnapshot } from "@/lib/dom/page";
@@ -72,6 +73,7 @@ export function useChat() {
   const confirmRef = useRef<PendingConfirm | null>(null);
   const questionRef = useRef<PendingQuestion | null>(null);
   const claudeRun = useRef<ClaudeRun | null>(null);
+  const askingCallId = useRef<string | null>(null);
   const isRunning = runs.some((run) => run.status === "running");
 
   function updateRun(id: string, change: (run: Run) => Run) {
@@ -192,7 +194,21 @@ export function useChat() {
       return { text: "No task is running. Call start_task first.", isError: true };
     }
 
-    return settleClaude(active, await callSession(active.session, call.tool, call.args));
+    askingCallId.current = call.tool === "ask_user" ? call.id : null;
+
+    try {
+      return await settleClaude(active, await callSession(active.session, call.tool, call.args));
+    } finally {
+      if (askingCallId.current === call.id) {
+        askingCallId.current = null;
+      }
+    }
+  }
+
+  function cancelClaudeCall(id: string) {
+    if (askingCallId.current === id) {
+      questionRef.current?.answer({ kind: "cancelled" });
+    }
   }
 
   async function startClaudeTask(value: unknown): Promise<ClaudeReply> {
@@ -284,6 +300,8 @@ export function useChat() {
   }
 
   function askToConfirm(request: ConfirmRequest): Promise<boolean> {
+    void playChime().catch(() => undefined);
+
     return new Promise((resolve) => {
       const pending: PendingConfirm = {
         request,
@@ -300,6 +318,8 @@ export function useChat() {
   }
 
   function askQuestion(question: Question): Promise<Answer> {
+    void playChime().catch(() => undefined);
+
     return new Promise((resolve) => {
       const pending: PendingQuestion = {
         question,
@@ -364,6 +384,7 @@ export function useChat() {
     stop,
     reset,
     handleClaudeCall,
+    cancelClaudeCall,
     disconnectClaude,
   };
 }

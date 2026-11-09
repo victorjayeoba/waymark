@@ -1,5 +1,14 @@
 import { browser } from "#imports";
-import { attach, click, detach, isAttached, pressKey, replaceText } from "./input";
+import {
+  attach,
+  click,
+  deleteSelection,
+  detach,
+  isAttached,
+  pressKey,
+  replaceText,
+  typeKeys,
+} from "./input";
 import { askTab } from "../messages";
 import { getPasswordForUrl } from "../memory/secrets";
 import type {
@@ -9,7 +18,12 @@ import type {
   InputMethod,
   PageAction,
   Result,
+  TypedState,
 } from "../types";
+
+type TypeAction = Extract<PageAction, { kind: "type" }>;
+type SelectAction = Extract<PageAction, { kind: "select" }>;
+type PickDateAction = Extract<PageAction, { kind: "pick_date" }>;
 
 type SecretTyping =
   | { kind: "normal" }
@@ -17,12 +31,22 @@ type SecretTyping =
   | { kind: "fill"; password: string };
 
 const settleStartMilliseconds = 250;
+const typedCheckDelayMilliseconds = 100;
+const optionWaitMilliseconds = 1500;
+const calendarSettleMilliseconds = 250;
+const maxCalendarSteps = 30;
 const loadPollMilliseconds = 150;
 const loadCapMilliseconds = 15000;
 const detachedNotice =
   "The debugging bar was closed, so Waymark switched to simulated input for the rest of this run.";
 const noDebuggerNotice =
   "Waymark couldn't attach to this tab, so it used simulated input. Some sites ignore simulated clicks.";
+const readOnlyError =
+  "The field is read-only, so it can't be typed into. It usually opens a picker or a list: click it and choose there.";
+const emptyFieldError =
+  "Nothing went into the field. It may need a click first, or it fills from a picker or a list.";
+const differsNote =
+  "the field shows something different from what was typed. Read the page or look before going on.";
 
 export async function runActions(
   tabId: number,
@@ -69,11 +93,20 @@ async function runAction(
     const described = await describeTarget(tabId, action);
 
     if (action.kind === "type") {
+      if (described?.readOnly) {
+        return {
+          label: typeLabel(action, described),
+          ok: false,
+          via: useDebugger ? "debugger" : "synthetic",
+          error: readOnlyError,
+        };
+      }
+
       const secret = await resolveSecretTyping(tabId, described);
 
       if (secret.kind === "refuse") {
         return {
-          label: describeAction(action),
+          label: typeLabel(action, described),
           ok: false,
           via: useDebugger ? "debugger" : "synthetic",
           ...secret.result,
@@ -85,6 +118,10 @@ async function runAction(
 
         return { ...step, ...described };
       }
+
+      const step = await typeAndCheck(tabId, action, described, useDebugger);
+
+      return { ...step, ...described };
     }
 
     const step = await performAction(tabId, action, useDebugger);
@@ -121,11 +158,19 @@ async function performAction(
       option: action.option,
     });
 
+    if (!result.ok && "custom" in result && useDebugger) {
+      return selectCustom(tabId, action);
+    }
+
     return fromResult(result, "page");
   }
 
   if (!useDebugger) {
     return fromResult(await askTab(tabId, { type: "synthetic", action }), "synthetic");
+  }
+
+  if (action.kind === "pick_date") {
+    return pickDate(tabId, action);
   }
 
   if (action.kind === "press") {
@@ -170,6 +215,235 @@ async function performAction(
   await replaceText(tabId, action.text);
 
   return { label: `Typed into ${located.data.label}`, ok: true, via: "debugger" };
+}
+
+// A custom dropdown is opened with a real click (unless its list is already open), filtered through
+// its search box when the option isn't shown yet, and the matching option is clicked.
+async function selectCustom(tabId: number, action: SelectAction): Promise<ActionStepResult> {
+  const find = (waitMilliseconds: number) =>
+    askTab(tabId, {
+      type: "find-option",
+      index: action.index,
+      option: action.option,
+      waitMilliseconds,
+    });
+  let found = await find(0);
+
+  if (!found.ok) {
+    const opened = await performAction(tabId, { kind: "click", index: action.index }, true);
+
+    if (!opened.ok) {
+      return { ...opened, label: describeAction(action) };
+    }
+
+    found = await find(optionWaitMilliseconds);
+  }
+
+  if (!found.ok && found.searchable) {
+    await replaceText(tabId, action.option);
+    found = await find(optionWaitMilliseconds);
+  }
+
+  if (!found.ok) {
+    return { label: describeAction(action), ok: false, via: "debugger", error: found.error };
+  }
+
+  const picked = await performAction(tabId, { kind: "click", index: found.data.index }, true);
+
+  if (!picked.ok) {
+    return { ...picked, label: describeAction(action) };
+  }
+
+  return {
+    label: `Selected "${found.data.text}" in ${found.data.list}`,
+    ok: true,
+    via: "debugger",
+  };
+}
+
+// The content script reads the open calendar and says what to do next (open it, set the month or
+// year, page with an arrow, or click the day); this loop does each with real input until the day
+// is clicked. If setting the month or year didn't move the calendar, it pages with arrows instead.
+async function pickDate(tabId: number, action: PickDateAction): Promise<ActionStepResult> {
+  const fail = (error: string): ActionStepResult => ({
+    label: describeAction(action),
+    ok: false,
+    via: "debugger",
+    error,
+  });
+  let useArrows = false;
+  let opened = false;
+  let controlledFrom: number | null = null;
+
+  for (let turn = 0; turn < maxCalendarSteps; turn += 1) {
+    const next = await askTab(tabId, {
+      type: "calendar-step",
+      index: action.index,
+      date: action.date,
+      useArrows,
+    });
+
+    if (next.kind === "error") {
+      return fail(next.error);
+    }
+
+    if (next.kind === "done") {
+      return { label: `Set the date ${action.date}`, ok: true, via: "page" };
+    }
+
+    if (next.kind === "open") {
+      if (opened) {
+        return fail("No calendar opened. Click the field or its calendar icon first.");
+      }
+
+      opened = true;
+      await clickIndex(tabId, action.index);
+      await delay(calendarSettleMilliseconds);
+      continue;
+    }
+
+    if (next.kind === "day") {
+      await clickIndex(tabId, next.index);
+      await delay(calendarSettleMilliseconds);
+
+      const shown = await askTab(tabId, {
+        type: "date-shown",
+        index: action.index,
+        date: action.date,
+      });
+      const label = `Picked ${action.date} in the calendar`;
+
+      return shown
+        ? { label, ok: true, via: "debugger" }
+        : { label: `${label}, but ${differsNote}`, ok: true, via: "debugger" };
+    }
+
+    if (controlledFrom === next.shown) {
+      useArrows = true;
+      controlledFrom = null;
+      continue;
+    }
+
+    if (next.kind === "arrow") {
+      await clickIndex(tabId, next.index);
+    } else if (next.kind === "select") {
+      controlledFrom = next.shown;
+      await selectCustom(tabId, { kind: "select", index: next.index, option: next.option });
+    } else {
+      controlledFrom = next.shown;
+    }
+
+    await delay(calendarSettleMilliseconds);
+  }
+
+  return fail("Waymark couldn't reach that month in the calendar.");
+}
+
+async function clickIndex(tabId: number, index: number) {
+  const located = await askTab(tabId, { type: "locate", index });
+
+  if (!located.ok) {
+    throw new Error(located.error);
+  }
+
+  await click(tabId, located.data);
+}
+
+// Verify, don't assume: masked, read-only or picker fields often ignore or rewrite what is typed.
+// Privacy: the content script answers only whether the field matches, never what it holds.
+async function typeAndCheck(
+  tabId: number,
+  action: TypeAction,
+  described: DescribedElement | undefined,
+  useDebugger: boolean,
+): Promise<ActionStepResult> {
+  const step = await performAction(tabId, action, useDebugger);
+
+  if (!step.ok) {
+    return step;
+  }
+
+  const state = await typedStateOf(tabId, action.index, action.text);
+
+  if (!useDebugger || state === "matches" || state === null) {
+    return withTypedState(step, state);
+  }
+
+  const retyped = await retype(tabId, action, described?.phone === true).catch(() => state);
+
+  return withTypedState(step, retyped);
+}
+
+async function retype(
+  tabId: number,
+  action: TypeAction,
+  phone: boolean,
+): Promise<TypedState | null> {
+  await clearField(tabId, action.index);
+  await typeKeys(tabId, action.text);
+
+  const state = await typedStateOf(tabId, action.index, action.text);
+
+  if (state === "matches" || !phone) {
+    return state;
+  }
+
+  await clearField(tabId, action.index);
+
+  const national = await askTab(tabId, {
+    type: "phone-text",
+    index: action.index,
+    text: action.text,
+  });
+
+  if (national === null) {
+    return state;
+  }
+
+  await typeKeys(tabId, national);
+
+  return typedStateOf(tabId, action.index, national);
+}
+
+async function clearField(tabId: number, index: number) {
+  if (await askTab(tabId, { type: "select-text", index })) {
+    await deleteSelection(tabId);
+  }
+}
+
+async function typedStateOf(
+  tabId: number,
+  index: number,
+  text: string,
+): Promise<TypedState | null> {
+  try {
+    await delay(typedCheckDelayMilliseconds);
+    return await askTab(tabId, { type: "typed", index, text });
+  } catch {
+    return null;
+  }
+}
+
+function withTypedState(step: ActionStepResult, state: TypedState | null): ActionStepResult {
+  if (state === "empty") {
+    return { ...step, ok: false, error: emptyFieldError };
+  }
+
+  if (state === "differs") {
+    return { ...step, label: `${step.label}, but ${differsNote}` };
+  }
+
+  return step;
+}
+
+function typeLabel(action: TypeAction, described: DescribedElement | undefined): string {
+  if (!described) {
+    return describeAction(action);
+  }
+
+  const { role, name } = described.fingerprint;
+
+  return name === "" ? `Type into ${role}` : `Type into ${role} "${name}"`;
 }
 
 async function describeTarget(
@@ -247,6 +521,10 @@ function describeAction(action: PageAction): string {
 
   if (action.kind === "select") {
     return `Select "${action.option}" in [${action.index}]`;
+  }
+
+  if (action.kind === "pick_date") {
+    return `Pick ${action.date} in [${action.index}]`;
   }
 
   if (action.kind === "press") {

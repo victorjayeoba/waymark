@@ -1,6 +1,6 @@
 import type { AgentDeps, ConfirmRequest, Progress } from "./agent";
 import { requestFromPage } from "../messages";
-import { matchRoute, planNextStep, repairStep } from "./planner";
+import { intakeDetails, matchRoute, planNextStep, repairStep } from "./planner";
 import { waitForCheck } from "./replay";
 import { getRoutes, recordRouteResult, saveRoute } from "../memory/routes";
 import { providerById } from "../ai/providers";
@@ -35,6 +35,7 @@ export function createAgentDeps(options: AgentDepsOptions): AgentDeps {
     progress: options.progress,
     routes: () => (domain === "" ? Promise.resolve([]) : getRoutes(domain)),
     match: (task, routes) => matchRoute(settings, task, routes, waitNotice),
+    intake: (task) => intakeDetails(settings, task, waitNotice),
     repair: (input) => repairStep(settings, input, waitNotice),
     target: (fingerprint, waitMilliseconds) =>
       requestFromPage({ type: "target", fingerprint, waitMilliseconds, tabId }),
@@ -42,6 +43,14 @@ export function createAgentDeps(options: AgentDepsOptions): AgentDeps {
     canLook: settings.visionModel.trim() !== "",
     screenshot: () => requestFromPage({ type: "screenshot", tabId }),
     inspect: (point) => requestFromPage({ type: "point", x: point.x, y: point.y, tabId }),
+    fieldChanges: (phase) =>
+      requestFromPage({ type: "fields", phase, tabId })
+        .then((result) => (result.ok ? result.data : []))
+        .catch(() => []),
+    pageTotal: () =>
+      requestFromPage({ type: "total", tabId })
+        .then((result) => (result.ok ? result.data : null))
+        .catch(() => null),
     saveRoute,
     recordRoute: recordRouteResult,
     newId: () => crypto.randomUUID(),

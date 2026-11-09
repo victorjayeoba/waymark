@@ -38,14 +38,15 @@ Then ask Claude for a task on the tab you have open, for example "create a GitHu
 
 ## Tools
 
-| Tool           | What it does                                                                                              |
-| -------------- | --------------------------------------------------------------------------------------------------------- |
-| `start_task`   | Starts a task on the open tab. Returns the saved routes for the site and the current page.                |
-| `replay_route` | Replays a saved route with values for its blanks. No planning; Waymark checks the result.                 |
-| `read_page`    | The page as numbered elements, headings and messages, the same summary Waymark's own AI gets.             |
-| `look`         | A screenshot of the page, with an optional wait. Lets Claude see what has no element number.              |
-| `act`          | Clicks, types, selects, presses keys, scrolls, opens a URL, or clicks a point, then returns the new page. |
-| `finish_task`  | Checks the result on the page and, if it passes, saves the steps as a route with blanks.                  |
+| Tool           | What it does                                                                                                                                                       |
+| -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `start_task`   | Starts a task on the open tab. Returns the saved routes for the site and the current page.                                                                         |
+| `replay_route` | Replays a saved route with values for its blanks. No planning; Waymark checks the result.                                                                          |
+| `read_page`    | The page as numbered elements, headings and messages, the same summary Waymark's own AI gets.                                                                      |
+| `look`         | A screenshot of the page, with an optional wait. Lets Claude see what has no element number.                                                                       |
+| `act`          | Clicks, types, selects, presses keys, scrolls, opens a URL, or clicks a point, then returns the new page.                                                          |
+| `ask_user`     | Asks you in Waymark's panel, with a sound: a form for missing details, or "do this on the page, then Continue". Press Esc in Claude to answer in the chat instead. |
+| `finish_task`  | Checks the result on the page and, if it passes, saves the steps as a route with blanks.                                                                           |
 
 ## Security checks (Cloudflare, "verify you are human")
 
@@ -61,4 +62,4 @@ Because Waymark runs in your real Chrome, these often clear on their own. Claude
 ## Limits
 
 - The side panel has to be open while Claude works, since that is where steps show and approvals happen.
-- One helper at a time. A second Claude window gets a clear error until the first one closes.
+- One window drives Waymark at a time. Open a task in another Claude window and it **takes over** the connection — the side panel reconnects to the newest window, and the older one hands off. So use whichever window you like; just not two at once.

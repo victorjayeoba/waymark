@@ -16,7 +16,20 @@ function input(html: string): Element {
 describe("secretKind", () => {
   it("treats password fields as passwords", () => {
     expect(secretKind(input('<input type="password" name="pw">'))).toBe("password");
-    expect(secretKind(input('<input autocomplete="username current-password">'))).toBe("password");
+    expect(
+      secretKind(input('<input type="text" autocomplete="current-password" name="password">')),
+    ).toBe("password");
+    expect(secretKind(input('<input autocomplete="new-password" id="userPwd">'))).toBe("password");
+  });
+
+  it("ignores autocomplete=new-password on fields that only use it to block autofill", () => {
+    expect(
+      secretKind(input('<input autocomplete="new-password" placeholder="DD/MMM/YYYY">')),
+    ).toBeNull();
+    expect(secretKind(input('<input autocomplete="new-password" name="firstName">'))).toBeNull();
+    expect(
+      secretKind(input('<input autocomplete="new-password" name="passengerName">')),
+    ).toBeNull();
   });
 
   it("treats one-time and verification code fields as codes", () => {

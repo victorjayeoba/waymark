@@ -9,6 +9,8 @@ import {
 import type {
   Answer,
   Choice,
+  DetailRequest,
+  GivenDetail,
   Plan,
   Question,
   QuestionOption,
@@ -22,6 +24,9 @@ type QuestionOutcome =
 
 type PickedAnswer = Extract<Answer, { kind: "option" | "text" }>;
 
+export type DetailsOutcome =
+  { kind: "given"; details: GivenDetail[] } | { kind: "stopped" } | { kind: "cancelled" };
+
 export async function askForTypedValues(context: RunContext, route: Route): Promise<boolean> {
   const { values } = context.replay;
   const askedAtStep = blanksPickedOnPage(route.steps);
@@ -29,21 +34,65 @@ export async function askForTypedValues(context: RunContext, route: Route): Prom
     (blank) => values[blank] === undefined && !askedAtStep.has(blank),
   );
 
-  for (const blank of missing) {
-    const answer = await ask(context, {
-      text: `What ${readable(blank)} should I use?`,
-      detail: "Your saved route needs it, and the request didn't say.",
-      options: [],
-    });
+  if (missing.length === 0) {
+    return true;
+  }
 
-    if (!answer) {
-      return false;
-    }
+  const outcome = await askForDetails(context, {
+    text: "Before I start",
+    detail: "Your saved route needs these, and the request didn't say.",
+    options: [],
+    details: missing.map((blank): DetailRequest => ({
+      name: blank,
+      label: capitalized(readable(blank)),
+      kind: "text",
+    })),
+    continueLabel: "Start",
+  });
 
-    values[blank] = answerValue(answer);
+  if (outcome.kind !== "given") {
+    return false;
+  }
+
+  for (const detail of outcome.details) {
+    values[detail.name] = detail.value ?? "";
   }
 
   return true;
+}
+
+export async function askForDetails(
+  context: RunContext,
+  question: Question,
+): Promise<DetailsOutcome> {
+  const { deps, stats } = context;
+  const requested = question.details ?? [];
+  const id = deps.progress.start(`Waiting for you: ${question.text}`);
+
+  stats.questionsAsked += 1;
+
+  const answer = await deps.ask(question);
+
+  if (answer.kind === "cancelled") {
+    deps.progress.end(id, "done", `${question.text} Answered in Claude.`);
+    return { kind: "cancelled" };
+  }
+
+  if (answer.kind !== "details") {
+    deps.progress.end(id, "stopped", `${question.text} Stopped by you.`);
+    return { kind: "stopped" };
+  }
+
+  deps.progress.end(id, "done", `${question.text} ${filledLabel(answer)}`);
+
+  return {
+    kind: "given",
+    details: requested.map((request) =>
+      answer.selfFill.includes(request.name)
+        ? request
+        : { ...request, value: answer.values[request.name] ?? "" },
+    ),
+  };
 }
 
 export async function askForStepChoices(context: RunContext, step: RouteStep): Promise<boolean> {
@@ -167,7 +216,7 @@ function templateOf(step: RouteStep): string {
     return step.action.option;
   }
 
-  return step.fingerprint?.name ?? "";
+  return step.fingerprint?.row ?? step.fingerprint?.name ?? "";
 }
 
 function answerValue(answer: PickedAnswer): string {
@@ -180,4 +229,17 @@ function elementName(line: string): string {
 
 function readable(blank: string): string {
   return blank.replace(/\d+$/, "").replace(/-/g, " ");
+}
+
+function filledLabel(answer: Extract<Answer, { kind: "details" }>): string {
+  const given = Object.keys(answer.values).length;
+  const yours = answer.selfFill.length;
+
+  return yours > 0
+    ? `You filled in ${given}, and will do ${yours} yourself.`
+    : `You filled in ${given}.`;
+}
+
+function capitalized(text: string): string {
+  return text.charAt(0).toUpperCase() + text.slice(1);
 }
