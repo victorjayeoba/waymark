@@ -18,12 +18,29 @@ Most browser agents think from scratch on every run. Waymark treats a finished t
 [![WXT](https://img.shields.io/badge/wxt-0.21-EEECF7?style=flat-square&labelColor=16151F)](https://wxt.dev/)
 [![React](https://img.shields.io/badge/react-19-EEECF7?style=flat-square&labelColor=16151F)](https://react.dev/)
 [![TypeScript](https://img.shields.io/badge/typescript-5.9%20strict-EEECF7?style=flat-square&labelColor=16151F)](https://www.typescriptlang.org/)
-[![Tests](https://img.shields.io/badge/tests-234%20passing-EEECF7?style=flat-square&labelColor=16151F)](#develop)
+[![Tests](https://img.shields.io/badge/tests-231%20passing-EEECF7?style=flat-square&labelColor=16151F)](#develop)
 [![Any agent over MCP](https://img.shields.io/badge/any%20agent-MCP-FD9014?style=flat-square&labelColor=16151F)](#use-it-from-any-ai-agent)
 
-**[How it works](#how-a-run-works) · [Real forms](#real-forms-real-widgets) · [Use it from any agent](#use-it-from-any-ai-agent) · [Try it](#getting-started)**
+**[How it works](#how-a-run-works) · [Real forms](#real-forms-real-widgets) · [Use it from any agent](#use-it-from-any-ai-agent) · [Quick start](#quick-start)**
 
 </div>
+
+---
+
+## Quick start
+
+No git, no build. You need Chrome and, to drive Waymark from an AI agent, [Node.js](https://nodejs.org) 20 or newer.
+
+1. **Get the extension.** Download the `waymark-…-chrome.zip` from the [latest release](https://github.com/victorjayeoba/waymark/releases/latest) and unzip it.
+2. **Load it in Chrome.** Open `chrome://extensions`, turn on **Developer mode**, click **Load unpacked** and pick the unzipped folder. Pin Waymark from the puzzle icon.
+3. **Pick how you'll drive it.**
+   - **From your AI agent** (Claude Code, Cursor, Codex, Claude Desktop, LM Studio…), no API key needed. Add this to your agent's MCP config, or see [mcp/README.md](mcp/README.md) for your app:
+     ```json
+     { "mcpServers": { "waymark": { "command": "npx", "args": ["-y", "waymark-mcp"] } } }
+     ```
+     Then in Waymark's side panel open **Settings** and turn on **Let AI agents use Waymark**.
+   - **From Waymark's own chat.** In **Settings**, pick a provider, paste your API key (for example a free [Groq](https://console.groq.com/) key), enter a model and press **Test connection**.
+4. **Ask for a task.** Open a website and ask your agent, or type in the side panel: "search for a red dress and add size M to my cart".
 
 ---
 
@@ -214,13 +231,13 @@ What makes each part work:
 
 Any AI agent that speaks [MCP](https://modelcontextprotocol.io) can drive Waymark through the [`waymark-mcp`](mcp/README.md) helper: Claude Code, Claude Desktop, Codex, Cursor, Windsurf, VS Code, Gemini CLI, LM Studio with a local model, or your own. The agent does the thinking on whatever plan or model you already use, so Waymark needs no AI key of its own. Waymark runs every step in your own Chrome, in a tab group that shows the task's status, and saves the route, so the next run replays it without planning. Your agent asks you whatever needs asking, in its own chat; the side panel can stay closed.
 
-| App                                                     | Add Waymark with                                        |
-| ------------------------------------------------------- | ------------------------------------------------------- |
-| Claude Code                                             | `claude mcp add waymark -- node /path/to/mcp/server.js` |
-| Codex CLI, ChatGPT desktop                              | `codex mcp add waymark -- node /path/to/mcp/server.js`  |
-| Claude Desktop, Cursor, Windsurf, Gemini CLI, LM Studio | an `mcpServers` entry in the app's MCP config file      |
-| VS Code (Copilot agent mode)                            | a `servers` entry in `.vscode/mcp.json`                 |
-| Anything else                                           | a stdio server: `node /path/to/mcp/server.js`           |
+| App                                                     | Add Waymark with                                   |
+| ------------------------------------------------------- | -------------------------------------------------- |
+| Claude Code                                             | `claude mcp add waymark -- npx -y waymark-mcp`     |
+| Codex CLI, ChatGPT desktop                              | `codex mcp add waymark -- npx -y waymark-mcp`      |
+| Claude Desktop, Cursor, Windsurf, Gemini CLI, LM Studio | an `mcpServers` entry in the app's MCP config file |
+| VS Code (Copilot agent mode)                            | a `servers` entry in `.vscode/mcp.json`            |
+| Anything else                                           | a stdio server: `npx -y waymark-mcp`               |
 
 Exact files and snippets for each app are in [mcp/README.md](mcp/README.md).
 
@@ -256,7 +273,7 @@ sequenceDiagram
     P-->>C: payment page open · task ended · route saved
 ```
 
-Set-up takes three steps: install the helper, add it to your agent app, turn on **Let AI agents use Waymark** in Settings. See [mcp/README.md](mcp/README.md).
+Set-up takes two steps: add the helper to your agent app, then turn on **Let AI agents use Waymark** in Settings. See [mcp/README.md](mcp/README.md).
 
 ---
 
@@ -329,7 +346,9 @@ brand/                     # logo, icons, README screenshots
 
 ---
 
-## Getting started
+## Build from source
+
+For working on Waymark itself. To just use it, see [Quick start](#quick-start).
 
 ### Prerequisites
 
@@ -361,7 +380,7 @@ Or open **Saved routes** from the menu (or tap the site name at the top), fill i
 
 ### Use it from any AI agent
 
-Install the helper and add it to your agent app as described in [mcp/README.md](mcp/README.md), then turn on **Let AI agents use Waymark** in Settings. Ask your agent for a task on the tab you have open; the tab moves into a tab group that shows its status.
+Add the helper to your agent app as described in [mcp/README.md](mcp/README.md), then turn on **Let AI agents use Waymark** in Settings. Ask your agent for a task on the tab you have open; the tab moves into a tab group that shows its status.
 
 ### Develop
 

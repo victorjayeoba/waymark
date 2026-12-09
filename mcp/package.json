@@ -2,6 +2,25 @@
   "name": "waymark-mcp",
   "version": "0.1.0",
   "description": "Lets any MCP agent drive the Waymark browser extension in your own Chrome.",
+  "keywords": [
+    "mcp",
+    "model-context-protocol",
+    "browser-agent",
+    "chrome-extension",
+    "browser-automation",
+    "ai-agent",
+    "waymark"
+  ],
+  "homepage": "https://github.com/victorjayeoba/waymark/tree/main/mcp#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/victorjayeoba/waymark.git",
+    "directory": "mcp"
+  },
+  "bugs": {
+    "url": "https://github.com/victorjayeoba/waymark/issues"
+  },
+  "author": "Victor Jayeoba",
   "license": "MIT",
   "type": "module",
   "bin": {

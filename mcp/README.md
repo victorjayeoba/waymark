@@ -16,40 +16,23 @@ Waymark extension in Chrome  →  the tab the task runs in
 
 You need three things:
 
-| What                                    | Where                                               |
-| --------------------------------------- | --------------------------------------------------- |
-| Node.js 20 or newer                     | [nodejs.org](https://nodejs.org)                    |
-| The Waymark extension, loaded in Chrome | See [Getting started](../README.md#getting-started) |
-| This helper, added to your agent app    | Below                                               |
+| What                                    | Where                                                        |
+| --------------------------------------- | ------------------------------------------------------------ |
+| Node.js 20 or newer                     | [nodejs.org](https://nodejs.org) (`node --version` to check) |
+| The Waymark extension, loaded in Chrome | See [Quick start](../README.md#quick-start)                  |
+| This helper, added to your agent app    | Below                                                        |
 
 ## Set up
 
-### 1. Install the helper
+### 1. Add the helper to your agent app
 
-From the Waymark folder:
-
-```bash
-cd mcp
-npm install
-```
-
-Then print the helper's full path. You paste it into your agent app's config in step 2:
-
-```bash
-echo "$(pwd)/server.js"
-```
-
-On Windows (PowerShell): `Join-Path (Get-Location) server.js`. In JSON files on Windows, write the path with forward slashes (`C:/Users/you/waymark/mcp/server.js`) or double backslashes.
-
-### 2. Add it to your agent app
-
-Replace `/full/path/to/waymark/mcp/server.js` with the path from step 1. Then restart the app, or start a new chat, so it picks up the helper.
+There is nothing to download: your agent app runs the helper with `npx -y waymark-mcp`, which fetches it from npm the first time. Pick your app below, then restart it, or start a new chat, so it picks up the helper.
 
 <details open>
 <summary><b>Claude Code</b></summary>
 
 ```bash
-claude mcp add waymark -- node /full/path/to/waymark/mcp/server.js
+claude mcp add waymark -- npx -y waymark-mcp
 ```
 
 </details>
@@ -58,15 +41,15 @@ claude mcp add waymark -- node /full/path/to/waymark/mcp/server.js
 <summary><b>Codex CLI, Codex IDE extension, ChatGPT desktop</b></summary>
 
 ```bash
-codex mcp add waymark -- node /full/path/to/waymark/mcp/server.js
+codex mcp add waymark -- npx -y waymark-mcp
 ```
 
 Or add this to `~/.codex/config.toml`:
 
 ```toml
 [mcp_servers.waymark]
-command = "node"
-args = ["/full/path/to/waymark/mcp/server.js"]
+command = "npx"
+args = ["-y", "waymark-mcp"]
 ```
 
 The Codex CLI, its IDE extension and the ChatGPT desktop app share this config.
@@ -82,8 +65,8 @@ All five use the same JSON. Add `waymark` under `mcpServers`, next to any server
 {
   "mcpServers": {
     "waymark": {
-      "command": "node",
-      "args": ["/full/path/to/waymark/mcp/server.js"]
+      "command": "npx",
+      "args": ["-y", "waymark-mcp"]
     }
   }
 }
@@ -109,8 +92,8 @@ In `.vscode/mcp.json` (note the key is `servers`, not `mcpServers`):
   "servers": {
     "waymark": {
       "type": "stdio",
-      "command": "node",
-      "args": ["/full/path/to/waymark/mcp/server.js"]
+      "command": "npx",
+      "args": ["-y", "waymark-mcp"]
     }
   }
 }
@@ -125,18 +108,40 @@ Or run **MCP: Add Server** from the Command Palette and pick a command (stdio) s
 
 Waymark is a standard **stdio** MCP server. Wherever your app asks for one, give it:
 
-- command: `node`
-- arguments: `/full/path/to/waymark/mcp/server.js`
+- command: `npx`
+- arguments: `-y waymark-mcp`
 
 Building your own agent? Start the helper with any MCP SDK's stdio client transport, using the same command and arguments.
 
 </details>
 
-### 3. Turn it on in Chrome
+<details>
+<summary><b>Windows: if the app can't start <code>npx</code></b></summary>
+
+Some apps on Windows need `npx` wrapped in `cmd`: use command `cmd` with arguments `/c npx -y waymark-mcp`.
+
+</details>
+
+<details>
+<summary><b>Run the helper from source instead</b></summary>
+
+If you cloned the repository and want to run your own copy:
+
+```bash
+cd mcp
+npm install
+echo "$(pwd)/server.js"
+```
+
+Then use command `node` with the printed path as its argument, in place of `npx -y waymark-mcp`. In JSON files on Windows, write the path with forward slashes or double backslashes.
+
+</details>
+
+### 2. Turn it on in Chrome
 
 Open the Waymark side panel, go to **Settings** and turn on **Let AI agents use Waymark**. It says **Connected to your agent** once your app has started the helper. After that the side panel can stay closed.
 
-### 4. Ask for a task
+### 3. Ask for a task
 
 Open a site and ask your agent, for example "create a GitHub repository called mio". Waymark puts that tab in a Chrome tab group whose title shows the task's status, so you can keep browsing in other tabs:
 
@@ -185,7 +190,7 @@ Because Waymark runs in your real Chrome, these often clear on their own. The ag
 | You see                               | Do this                                                                                                                                        |
 | ------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
 | "Waymark isn't connected"             | Turn on **Let AI agents use Waymark** in Settings. Wait up to 30 seconds: Waymark checks for the helper every 30 seconds when it isn't running |
-| Your app doesn't list Waymark's tools | Check the path points at `server.js`, run `node --version` (20 or newer), and restart the app                                                  |
+| Your app doesn't list Waymark's tools | Run `node --version` (20 or newer) and `npx -y waymark-mcp` in a terminal (it should wait silently; press Ctrl+C), then restart the app        |
 | "Waymark couldn't take port 47621"    | Another program holds the port. Close other agent apps using Waymark and start a new chat                                                      |
 | `look` fails                          | The task's tab must be the one showing in its window                                                                                           |
 
