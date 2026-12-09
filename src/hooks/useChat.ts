@@ -1,37 +1,27 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { browser } from "#imports";
 import { type ConfirmRequest, type Progress, runTask, withoutAi } from "@/lib/engine/agent";
 import { fillKnownBlanks } from "@/lib/memory/route-builder";
 import { playChime } from "@/lib/browser/chime";
 import { parseCommands } from "@/lib/browser/commands";
-import { requestFromPage } from "@/lib/messages";
+import { claudeStopMessage, requestFromPage } from "@/lib/messages";
 import { formatSnapshot } from "@/lib/dom/page";
 import { domainOf, saveRun } from "@/lib/memory/routes";
-import { fullAccessItem, loadSettings } from "@/lib/ai/settings";
+import { claudeRunItem, fullAccessItem, loadSettings } from "@/lib/ai/settings";
 import type {
   ActionReport,
   Answer,
   ChosenRoute,
-  ClaudeCall,
-  ClaudeReply,
   PageAction,
   Question,
   Result,
   Route,
   Run,
-  RunLog,
   RunStep,
   TaskResult,
 } from "@/lib/types";
 import { createAgentDeps, releaseTab } from "@/lib/engine/agent-deps";
-import {
-  callSession,
-  type ClaudeSession,
-  type SessionReply,
-  startSession,
-  stopSession,
-  toClaudeReply,
-} from "@/lib/engine/claude";
+import { createStep, finishAgentRun, markRunningSteps, runLog } from "@/lib/engine/runs";
 
 export type ChatState = ReturnType<typeof useChat>;
 
@@ -57,14 +47,6 @@ type RunOutcome = {
   error?: string;
 };
 
-type ClaudeRun = {
-  session: ClaudeSession;
-  runId: string;
-  tabId: number;
-  domain: string;
-  startedAt: number;
-};
-
 export function useChat() {
   const [runs, setRuns] = useState<Run[]>([]);
   const [pendingConfirm, setPendingConfirm] = useState<PendingConfirm | null>(null);
@@ -72,9 +54,20 @@ export function useChat() {
   const activeRunId = useRef<string | null>(null);
   const confirmRef = useRef<PendingConfirm | null>(null);
   const questionRef = useRef<PendingQuestion | null>(null);
-  const claudeRun = useRef<ClaudeRun | null>(null);
-  const askingCallId = useRef<string | null>(null);
   const isRunning = runs.some((run) => run.status === "running");
+
+  // Claude's tasks run in the background worker; the panel only shows them.
+  useEffect(() => {
+    const show = (run: Run | null) => {
+      if (run) {
+        setRuns((current) => upsertRun(current, run));
+      }
+    };
+
+    void claudeRunItem.getValue().then(show);
+
+    return claudeRunItem.watch(show);
+  }, []);
 
   function updateRun(id: string, change: (run: Run) => Run) {
     setRuns((current) => current.map((run) => (run.id === id ? change(run) : run)));
@@ -183,122 +176,6 @@ export function useChat() {
     updateRun(id, (run) => finishAgentRun(run, result));
   }
 
-  async function handleClaudeCall(call: ClaudeCall): Promise<ClaudeReply> {
-    if (call.tool === "start_task") {
-      return startClaudeTask(call.args.task);
-    }
-
-    const active = claudeRun.current;
-
-    if (!active) {
-      return { text: "No task is running. Call start_task first.", isError: true };
-    }
-
-    askingCallId.current = call.tool === "ask_user" ? call.id : null;
-
-    try {
-      return await settleClaude(active, await callSession(active.session, call.tool, call.args));
-    } finally {
-      if (askingCallId.current === call.id) {
-        askingCallId.current = null;
-      }
-    }
-  }
-
-  function cancelClaudeCall(id: string) {
-    if (askingCallId.current === id) {
-      questionRef.current?.answer({ kind: "cancelled" });
-    }
-  }
-
-  async function startClaudeTask(value: unknown): Promise<ClaudeReply> {
-    const task = typeof value === "string" ? value.trim() : "";
-
-    if (task === "") {
-      return { text: "Give the task in plain words.", isError: true };
-    }
-
-    if (activeRunId.current !== null && activeRunId.current !== claudeRun.current?.runId) {
-      return {
-        text: "Waymark is busy with another task in its side panel. Try again when it has finished.",
-        isError: true,
-      };
-    }
-
-    endClaude("Claude started a new task.");
-
-    const [tab] = await browser.tabs.query({ active: true, lastFocusedWindow: true });
-
-    if (tab?.id === undefined) {
-      return { text: "No browser tab is open in Chrome.", isError: true };
-    }
-
-    const id = beginRun(task, []);
-    const domain = domainOf(tab.url ?? "");
-    const deps = createAgentDeps({
-      tabId: tab.id,
-      domain,
-      settings: await loadSettings(),
-      progress: runProgress(id),
-      confirm: (request) => askToConfirm(request),
-      fullAccess: await fullAccessItem.getValue(),
-      ask: (question) => askQuestion(question),
-      shouldStop: () => !isCurrent(id),
-    });
-    const startedAt = Date.now();
-    const { session, reply } = await startSession(task, deps);
-    const active: ClaudeRun = { session, runId: id, tabId: tab.id, domain, startedAt };
-
-    claudeRun.current = active;
-
-    return settleClaude(active, reply);
-  }
-
-  async function settleClaude(active: ClaudeRun, reply: SessionReply): Promise<ClaudeReply> {
-    if (reply.ended) {
-      await finishClaudeRun(active, reply.ended);
-    }
-
-    return toClaudeReply(reply);
-  }
-
-  function endClaude(summary: string) {
-    const active = claudeRun.current;
-    const result = active ? stopSession(active.session, summary) : undefined;
-
-    if (active && result) {
-      void finishClaudeRun(active, result);
-    }
-  }
-
-  function disconnectClaude() {
-    const active = claudeRun.current;
-
-    if (!active || active.session.ended) {
-      return;
-    }
-
-    if (isCurrent(active.runId)) {
-      confirmRef.current?.answer(false);
-      questionRef.current?.answer({ kind: "stop" });
-    }
-
-    endClaude("Claude disconnected, so Waymark stopped the task.");
-  }
-
-  async function finishClaudeRun(active: ClaudeRun, result: TaskResult) {
-    if (isCurrent(active.runId)) {
-      activeRunId.current = null;
-      updateRun(active.runId, (run) => finishAgentRun(run, result));
-    }
-
-    await releaseTab(active.tabId);
-    void saveRun({
-      ...runLog(active.runId, active.domain, active.startedAt, result),
-      driver: "claude",
-    }).catch(() => undefined);
-  }
-
   function askToConfirm(request: ConfirmRequest): Promise<boolean> {
     void playChime().catch(() => undefined);
 
@@ -358,7 +235,7 @@ export function useChat() {
 
     confirmRef.current?.answer(false);
     questionRef.current?.answer({ kind: "stop" });
-    endClaude("Stopped by you.");
+    void browser.runtime.sendMessage(claudeStopMessage).catch(() => undefined);
 
     if (!id) {
       return;
@@ -383,50 +260,7 @@ export function useChat() {
     runRoute,
     stop,
     reset,
-    handleClaudeCall,
-    cancelClaudeCall,
-    disconnectClaude,
   };
-}
-
-function runLog(id: string, domain: string, startedAt: number, result: TaskResult): RunLog {
-  return {
-    id,
-    domain,
-    startedAt,
-    milliseconds: Date.now() - startedAt,
-    outcome: result.outcome,
-    replayed: result.replayed,
-    ...result.stats,
-  };
-}
-
-function finishAgentRun(run: Run, result: TaskResult): Run {
-  const ended = { ...run, endedAt: Date.now(), stats: result.stats, note: routeNote(result) };
-
-  if (result.outcome === "success") {
-    return { ...ended, status: "done", reply: result.summary };
-  }
-
-  if (result.outcome === "declined" || result.outcome === "stopped") {
-    return {
-      ...ended,
-      status: "stopped",
-      steps: markRunningSteps(run.steps, "stopped"),
-      reply: result.summary,
-    };
-  }
-
-  return {
-    ...ended,
-    status: "failed",
-    steps: markRunningSteps(run.steps, "failed"),
-    error: result.summary,
-  };
-}
-
-function routeNote(result: TaskResult): string | undefined {
-  return result.routeSaved ? "Route saved for next time" : undefined;
 }
 
 async function performActions(actions: PageAction[]): Promise<Result<RunOutcome>> {
@@ -518,10 +352,6 @@ function done(label: string): OutcomeStep {
   return { label, status: "done" };
 }
 
-function createStep(label: string, status: RunStep["status"]): RunStep {
-  return { id: crypto.randomUUID(), label, status };
-}
-
 function completeRun(run: Run, outcome: RunOutcome): Run {
   return {
     ...run,
@@ -553,6 +383,8 @@ function stopRun(run: Run): Run {
   };
 }
 
-function markRunningSteps(steps: RunStep[], status: RunStep["status"]): RunStep[] {
-  return steps.map((step) => (step.status === "running" ? { ...step, status } : step));
+function upsertRun(runs: Run[], run: Run): Run[] {
+  return runs.some((current) => current.id === run.id)
+    ? runs.map((current) => (current.id === run.id ? run : current))
+    : [...runs, run];
 }

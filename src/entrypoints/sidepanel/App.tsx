@@ -19,11 +19,7 @@ export function App() {
   const [draft, setDraft] = useState("");
   const chat = useChat();
   const settings = useSettings();
-  const claudeStatus = useClaudeLink({
-    call: chat.handleClaudeCall,
-    cancel: chat.cancelClaudeCall,
-    disconnect: chat.disconnectClaude,
-  });
+  const claudeStatus = useClaudeLink();
   const aiReady = settings.apiKey !== "" && settings.model !== "";
   const openRoutes = () => setView("routes");
   const openSettings = () => setView("settings");

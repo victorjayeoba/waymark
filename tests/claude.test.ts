@@ -40,48 +40,50 @@ describe("a task Claude drives", () => {
     expect(planCalls()).toBe(0);
   });
 
-  it("asks the user before a risky step even when Claude calls it safe, and ends on a no", async () => {
-    const { deps, confirmations, acted } = harness([], { approve: false });
+  it("holds a money step for Claude to ask its user, even when Claude calls it safe", async () => {
+    const { deps, confirmations, questions, acted } = harness([], { total: "125,100.00 NGN" });
     const { session } = await startSession("Check out", deps);
     const reply = await callSession(session, "act", {
       actions: [{ do: "click", el: 3, risk: "safe" }],
     });
 
-    expect(confirmations).toHaveLength(1);
     expect(acted).toHaveLength(0);
-    expect(reply.ended?.outcome).toBe("declined");
-    expect(reply.text).toContain("Don't try to do it another way.");
-    expect(await callSession(session, "read_page", {})).toMatchObject({ isError: true });
+    expect(confirmations).toHaveLength(0);
+    expect(questions).toHaveLength(0);
+    expect(reply.ended).toBeUndefined();
+    expect(reply.paused).toBe(true);
+    expect(reply.text).toContain("Waymark held this step for the user's OK");
+    expect(reply.text).toContain("The page shows a total of 125,100.00 NGN.");
+    expect(reply.text).toContain('"confirmed": true');
+    expect("paused" in toClaudeReply(reply)).toBe(false);
   });
 
-  it("shows the page's total on the approval card for a money step", async () => {
-    const { deps, confirmations } = harness([], { approve: false, total: "125,100.00 NGN" });
-    const { session } = await startSession("Check out", deps);
-
-    await callSession(session, "act", { actions: [{ do: "click", el: 3, risk: "safe" }] });
-
-    expect(confirmations[0]?.reason).toBe(
-      "This could spend money or place an order. The page shows a total of 125,100.00 NGN.",
-    );
-  });
-
-  it("ends at the payment page after an approved payment step and saves the route", async () => {
-    const { deps, acted, saved, confirmations } = harness([], {
-      approve: true,
-      pageAfterActs: paymentPage,
-    });
-    const { session } = await startSession("Buy the red dress", deps);
-
+  it("runs a non-money consequential step without asking anyone", async () => {
+    const { deps, acted } = harness([]);
+    const { session } = await startSession("Add to cart", deps);
     const reply = await callSession(session, "act", {
-      actions: [
-        { do: "click", el: 2, risk: "reversible" },
-        { do: "click", el: 3, risk: "consequential" },
-        { do: "click", el: 0, risk: "safe" },
-      ],
+      actions: [{ do: "click", el: 2, risk: "consequential" }],
     });
 
-    expect(confirmations).toHaveLength(1);
-    expect(acted).toEqual([[{ kind: "click", index: 2 }], [{ kind: "click", index: 3 }]]);
+    expect(acted).toEqual([[{ kind: "click", index: 2 }]]);
+    expect(reply.paused).toBeUndefined();
+  });
+
+  it("ends at the payment page once the user confirms the payment step, and saves the route", async () => {
+    const { deps, acted, saved } = harness([], { pageAfterActs: paymentPage });
+    const { session } = await startSession("Buy the red dress", deps);
+    const actions = [
+      { do: "click", el: 3, risk: "consequential" },
+      { do: "click", el: 0, risk: "safe" },
+    ];
+
+    const held = await callSession(session, "act", { actions });
+
+    expect(held.paused).toBe(true);
+
+    const reply = await callSession(session, "act", { actions, confirmed: true });
+
+    expect(acted).toEqual([[{ kind: "click", index: 3 }]]);
     expect(reply.ended).toMatchObject({ outcome: "success", routeSaved: true });
     expect(reply.text).toContain("Waymark ended the task here and saved the route");
     expect(reply.text).toContain("never pays");
@@ -89,14 +91,11 @@ describe("a task Claude drives", () => {
       kind: "url_matches",
       pattern: "pay\\.example/checkout/payment",
     });
-    expect(saved[0]?.steps.map((step) => step.action)).toEqual([
-      { kind: "click", index: 2 },
-      { kind: "click", index: 3 },
-    ]);
+    expect(saved[0]?.steps.map((step) => step.action)).toEqual([{ kind: "click", index: 3 }]);
   });
 
   it("runs nothing after a payment step that stays on the same page, and lets Claude look", async () => {
-    const { deps, acted } = harness([], { approve: true });
+    const { deps, acted } = harness([]);
     const { session } = await startSession("Buy the red dress", deps);
 
     const reply = await callSession(session, "act", {
@@ -104,6 +103,7 @@ describe("a task Claude drives", () => {
         { do: "click", el: 3, risk: "consequential" },
         { do: "click", el: 0, risk: "safe" },
       ],
+      confirmed: true,
     });
 
     expect(acted).toEqual([[{ kind: "click", index: 3 }]]);
@@ -287,90 +287,58 @@ describe("a task Claude drives with a screenshot", () => {
   });
 });
 
-describe("Claude asks the user through the panel", () => {
-  it("asks for details in one form and returns the answers", async () => {
-    const { deps, questions } = harness([], {
-      answers: [
-        { kind: "details", values: { "full-name": "Victor Jayeoba" }, selfFill: ["gender"] },
-      ],
-    });
-    const { session } = await startSession("Book a flight", deps);
-
-    const reply = await callSession(session, "ask_user", {
-      message: "I need a few details before booking.",
-      details: [
-        { name: "full-name", label: "Full name as on the ID" },
-        { name: "gender", label: "Gender" },
-      ],
-    });
-
-    expect(questions[0]).toMatchObject({
-      text: "I need a few details before booking.",
-      canSelfFill: true,
-      continueLabel: "Send",
-    });
-    expect(reply.text).toContain("- full-name: Victor Jayeoba");
-    expect(reply.text).toContain("will fill these in themselves: Gender");
-    expect(reply.text).toContain('set "blank" to its name');
-    expect(reply.ended).toBeUndefined();
-    expect(session.context.stats.questionsAsked).toBe(1);
-  });
-
-  it("hands the page over without details, and returns the page after Continue", async () => {
+describe("Claude asks its own user, Waymark never does", () => {
+  it("hands the page to the user through Claude, then reports the fields they changed", async () => {
     const { deps, questions, fieldPhases } = harness([], {
-      answers: [{ kind: "continue" }],
-      changedFields: ['textbox "Gender" (filled)'],
+      secretFields: { 0: "code" },
+      changedFields: ['textbox "Search" (filled)'],
     });
-    const { session } = await startSession("Book a flight", deps);
+    const { session } = await startSession("Sign in", deps);
 
-    const reply = await callSession(session, "ask_user", {
-      message: "Please fill in your gender on the page.",
+    const handed = await callSession(session, "act", {
+      actions: [{ do: "type", el: 0, text: "123456", risk: "safe" }],
     });
 
-    expect(questions[0]).toMatchObject({ continueLabel: "Continue" });
-    expect(reply.text).toContain("The user pressed Continue.");
-    expect(reply.text).toContain('these fields changed: textbox "Gender" (filled)');
-    expect(reply.text).toContain('[2] button "Add to cart"');
+    expect(questions).toHaveLength(0);
+    expect(handed.paused).toBe(true);
+    expect(handed.ended).toBeUndefined();
+    expect(handed.text).toContain("Enter the code yourself.");
+    expect(handed.text).toContain("Tell the user in your chat");
+
+    const back = await callSession(session, "read_page", {});
+
+    expect(back.text).toContain('these fields changed: textbox "Search" (filled)');
+    expect(back.text).toContain('[2] button "Add to cart"');
     expect(fieldPhases).toEqual(["remember", "compare"]);
-    expect(session.context.stats.handoffs).toBe(1);
   });
 
-  it("keeps the task open when the user answers in the chat instead", async () => {
-    const { deps } = harness([], { answers: [{ kind: "cancelled" }] });
-    const { session } = await startSession("Book a flight", deps);
+  it("returns a route's missing choice to Claude and lets it carry on with act", async () => {
+    const { deps, questions } = harness([], {
+      routes: [savedRoute()],
+      choices: [{ index: 1, name: "M" }],
+    });
+    const { session } = await startSession("Add a dress to my cart", deps);
 
-    const reply = await callSession(session, "ask_user", {
-      message: "Which flight?",
-      details: [{ name: "flight", label: "Flight time" }],
+    const paused = await callSession(session, "replay_route", { routeId: "route-1" });
+
+    expect(questions).toHaveLength(0);
+    expect(paused.paused).toBe(true);
+    expect(paused.ended).toBeUndefined();
+    expect(paused.text).toContain("Waymark needs this from the user: Which size?");
+    expect(paused.text).toContain("carry on with act");
+
+    await callSession(session, "act", {
+      actions: [
+        { do: "click", el: 1, blank: "size", value: "M", risk: "safe" },
+        { do: "click", el: 2, risk: "reversible" },
+      ],
     });
 
-    expect(reply.text).toContain("answering in the chat");
-    expect(reply.ended).toBeUndefined();
-    expect((await callSession(session, "read_page", {})).isError).toBeUndefined();
-  });
-
-  it("ends the task when the user presses Stop on the card", async () => {
-    const { deps } = harness([], { answers: [{ kind: "stop" }] });
-    const { session } = await startSession("Book a flight", deps);
-
-    const reply = await callSession(session, "ask_user", {
-      message: "Which flight?",
-      details: [{ name: "flight", label: "Flight time" }],
+    const finished = await callSession(session, "finish_task", {
+      summary: "Added.",
+      check: addToCart,
     });
 
-    expect(reply.ended?.outcome).toBe("stopped");
-  });
-
-  it("refuses to ask for passwords or card details", async () => {
-    const { deps, questions } = harness([]);
-    const { session } = await startSession("Pay", deps);
-
-    const reply = await callSession(session, "ask_user", {
-      message: "Card please",
-      details: [{ name: "card-number", label: "Card number" }],
-    });
-
-    expect(reply.isError).toBe(true);
-    expect(questions).toEqual([]);
+    expect(finished.ended?.routeSaved).toBe(true);
   });
 });

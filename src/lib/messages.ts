@@ -50,9 +50,14 @@ const claudeTools = new Set([
   "read_page",
   "look",
   "act",
-  "ask_user",
   "finish_task",
 ]);
+
+export const claudeStopMessage = { type: "claude-stop" } as const;
+
+export function isClaudeStop(value: unknown): boolean {
+  return isObject(value) && value.type === claudeStopMessage.type;
+}
 
 export function isContentRequest(value: unknown): value is ContentRequest {
   return isObject(value) && typeof value.type === "string" && contentRequestTypes.has(value.type);
@@ -85,14 +90,6 @@ export function parseClaudeCall(text: unknown): ClaudeCall | null {
   }
 
   return value as ClaudeCall;
-}
-
-export function parseClaudeCancel(text: unknown): string | null {
-  const value = parseJsonText(text);
-
-  return isObject(value) && value.type === "cancel" && typeof value.id === "string"
-    ? value.id
-    : null;
 }
 
 export async function requestFromPage<T extends PanelRequest>(

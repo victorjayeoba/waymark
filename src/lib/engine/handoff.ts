@@ -53,6 +53,11 @@ export async function handOff(
 
   const answer = await deps.ask({ text, detail, options: [], continueLabel: "Continue" });
 
+  if (answer.kind === "cancelled") {
+    deps.progress.end(id, "done", `${text} Claude passed it to you.`);
+    return false;
+  }
+
   if (answer.kind !== "continue") {
     deps.progress.end(id, "stopped", `${text} Stopped by you.`);
     return false;

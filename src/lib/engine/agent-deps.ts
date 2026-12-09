@@ -1,5 +1,5 @@
 import type { AgentDeps, ConfirmRequest, Progress } from "./agent";
-import { requestFromPage } from "../messages";
+import { requestFromPage as sendToBackground } from "../messages";
 import { intakeDetails, matchRoute, planNextStep, repairStep } from "./planner";
 import { waitForCheck } from "./replay";
 import { getRoutes, recordRouteResult, saveRoute } from "../memory/routes";
@@ -15,22 +15,24 @@ type AgentDepsOptions = {
   fullAccess: boolean;
   ask: (question: Question) => Promise<Answer>;
   shouldStop: () => boolean;
+  request?: typeof sendToBackground;
 };
 
 export function createAgentDeps(options: AgentDepsOptions): AgentDeps {
   const { tabId, domain, settings } = options;
+  const request = options.request ?? sendToBackground;
   const waitNotice = providerWaitNotice(settings, options.progress);
 
   return {
     domain,
-    snapshot: () => requestFromPage({ type: "snapshot", tabId }),
+    snapshot: () => request({ type: "snapshot", tabId }),
     plan: (input) => planNextStep(settings, input, waitNotice),
-    act: (actions) => requestFromPage({ type: "run-actions", actions, tabId, keepAttached: true }),
-    check: (check) => waitForCheck(() => requestFromPage({ type: "check", check, tabId })),
+    act: (actions) => request({ type: "run-actions", actions, tabId, keepAttached: true }),
+    check: (check) => waitForCheck(() => request({ type: "check", check, tabId })),
     confirm: options.confirm,
     fullAccess: options.fullAccess,
     ask: options.ask,
-    choices: (fingerprint) => requestFromPage({ type: "choices", fingerprint, tabId }),
+    choices: (fingerprint) => request({ type: "choices", fingerprint, tabId }),
     shouldStop: options.shouldStop,
     progress: options.progress,
     routes: () => (domain === "" ? Promise.resolve([]) : getRoutes(domain)),
@@ -38,17 +40,17 @@ export function createAgentDeps(options: AgentDepsOptions): AgentDeps {
     intake: (task) => intakeDetails(settings, task, waitNotice),
     repair: (input) => repairStep(settings, input, waitNotice),
     target: (fingerprint, waitMilliseconds) =>
-      requestFromPage({ type: "target", fingerprint, waitMilliseconds, tabId }),
-    closeControl: (index) => requestFromPage({ type: "close-control", index, tabId }),
+      request({ type: "target", fingerprint, waitMilliseconds, tabId }),
+    closeControl: (index) => request({ type: "close-control", index, tabId }),
     canLook: settings.visionModel.trim() !== "",
-    screenshot: () => requestFromPage({ type: "screenshot", tabId }),
-    inspect: (point) => requestFromPage({ type: "point", x: point.x, y: point.y, tabId }),
+    screenshot: () => request({ type: "screenshot", tabId }),
+    inspect: (point) => request({ type: "point", x: point.x, y: point.y, tabId }),
     fieldChanges: (phase) =>
-      requestFromPage({ type: "fields", phase, tabId })
+      request({ type: "fields", phase, tabId })
         .then((result) => (result.ok ? result.data : []))
         .catch(() => []),
     pageTotal: () =>
-      requestFromPage({ type: "total", tabId })
+      request({ type: "total", tabId })
         .then((result) => (result.ok ? result.data : null))
         .catch(() => null),
     saveRoute,
@@ -58,7 +60,7 @@ export function createAgentDeps(options: AgentDepsOptions): AgentDeps {
 }
 
 export async function releaseTab(tabId: number) {
-  await requestFromPage({ type: "release", tabId });
+  await sendToBackground({ type: "release", tabId });
 }
 
 function providerWaitNotice(settings: Settings, progress: Progress): WaitNotice {

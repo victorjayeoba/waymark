@@ -212,35 +212,36 @@ What makes each part work:
 
 ## Use it from Claude
 
-Claude Code or Claude Desktop can drive Waymark through the [`waymark-mcp`](mcp/README.md) helper. Claude does the thinking on your Claude plan, so no AI key is needed. Waymark still runs every step in your own Chrome, asks you before risky ones in its side panel, and saves the route, so the next run replays it without planning.
+Claude Code or Claude Desktop can drive Waymark through the [`waymark-mcp`](mcp/README.md) helper. Claude does the thinking on your Claude plan, so no AI key is needed. Waymark still runs every step in your own Chrome, in a tab group that shows the task's status, and saves the route, so the next run replays it without planning. Claude asks you whatever needs asking, in its own chat; the side panel can stay closed.
 
-| Claude does                                              | Waymark does                                                     |
-| -------------------------------------------------------- | ---------------------------------------------------------------- |
-| Reads the page summary and decides the next actions      | Runs them with real input and checks each one                    |
-| Asks you for missing details (`ask_user`)                | Shows the question in its panel, with a sound                    |
-| Looks at a screenshot when a page can't be read (`look`) | Takes it; clicks by position (`click_at`) are risk-checked first |
-| Ends the task with a check (`finish_task`)               | Verifies it on the page and saves the route                      |
-| Replays a fitting route (`replay_route`)                 | Finds every step itself: no planning at all                      |
+| Claude does                                               | Waymark does                                                     |
+| --------------------------------------------------------- | ---------------------------------------------------------------- |
+| Reads the page summary and decides the next actions       | Runs them with real input and checks each one                    |
+| Asks you for missing details and money steps, in its chat | Holds money steps and hands back sign-ins and codes to Claude    |
+| Looks at a screenshot when a page can't be read (`look`)  | Takes it; clicks by position (`click_at`) are risk-checked first |
+| Ends the task with a check (`finish_task`)                | Verifies it on the page and saves the route                      |
+| Replays a fitting route (`replay_route`)                  | Finds every step itself: no planning at all                      |
 
 ```mermaid
 sequenceDiagram
     autonumber
     participant C as Claude Code / Desktop
     participant H as waymark-mcp
-    participant P as Waymark side panel
+    participant P as Waymark (background)
     participant S as Website
 
     C->>H: start_task("Book the cheapest flight …")
     H->>P: call over a local WebSocket
     P->>S: read the page
     P-->>C: saved routes for this site + page summary
-    C->>P: ask_user(name, date of birth, email, phone)
-    Note over P: card in the panel · you answer
+    Note over C: asks you for name, date of birth, email, phone
     C->>P: act(select From, pick_date, click Search)
     P->>S: real input, each field checked
     P-->>C: what happened + the new page
     C->>P: act(click "Continue to payment")
-    Note over P: money step · you approve, total shown
+    P-->>C: held · money step, total shown
+    Note over C: asks you · you say yes
+    C->>P: act(same step, confirmed)
     P->>S: click · the payment page opens
     P-->>C: payment page open · task ended · route saved
 ```
