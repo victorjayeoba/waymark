@@ -40,6 +40,7 @@ const interactiveSelector = [
   "select",
   "textarea",
   "summary",
+  "label[for]",
   "[contenteditable='']",
   "[contenteditable='true']",
   "[onclick]",
@@ -71,7 +72,8 @@ const messageSelector = "[role=alert], [role=status], [aria-live=assertive], [ar
 
 export function collectInteractive(doc: Document = document): Element[] {
   const visible = queryAllDeep(doc, interactiveSelector).filter(
-    (element) => isVisible(element) && !isNestedInteractive(element),
+    (element) =>
+      isVisible(element) && !isNestedInteractive(element) && !labelsVisibleField(element),
   );
 
   return visible.filter(
@@ -222,6 +224,16 @@ function isGenericWrapper(element: Element, candidates: Element[]): boolean {
   }
 
   return candidates.some((other) => other !== element && element.contains(other));
+}
+
+// A label is listed only when it has text and stands in for a hidden control, like a CSS dropdown's
+// checkbox.
+function labelsVisibleField(element: Element): boolean {
+  if (!(element instanceof HTMLLabelElement)) {
+    return false;
+  }
+
+  return !element.control || isVisible(element.control) || !element.textContent?.trim();
 }
 
 // Some date and phone widgets stack two inputs in the same box; only the one on top gets the input.
