@@ -82,9 +82,15 @@ export function collectInteractive(doc: Document = document): Element[] {
 // The cap keeps what is on screen, but numbers follow the page so they don't reshuffle on scroll.
 export function buildSnapshot(doc: Document = document): SnapshotResult {
   const { kept, lists } = collapseLongLists(withCalendarDays(collectInteractive(doc), doc));
+  // Calendar days come last in each group: a three-month calendar would otherwise push the
+  // popup's own buttons (Done, Next) past the cap.
+  const onScreen = kept.filter(isInViewport);
+  const offScreen = kept.filter((element) => !isInViewport(element));
   const prioritized = [
-    ...kept.filter(isInViewport),
-    ...kept.filter((element) => !isInViewport(element)),
+    ...onScreen.filter((element) => !inCalendarDay(element)),
+    ...onScreen.filter(inCalendarDay),
+    ...offScreen.filter((element) => !inCalendarDay(element)),
+    ...offScreen.filter(inCalendarDay),
   ];
   const chosen = new Set(prioritized.slice(0, maxElements));
   const elements = kept.filter((element) => chosen.has(element));
@@ -258,6 +264,16 @@ function sameBox(first: DOMRect, second: DOMRect): boolean {
     Math.abs(first.right - second.right) <= sameBoxTolerance &&
     Math.abs(first.bottom - second.bottom) <= sameBoxTolerance
   );
+}
+
+function inCalendarDay(element: Element): boolean {
+  for (let current: Element | null = element; current; current = current.parentElement) {
+    if (calendarDayDetail(current) !== null) {
+      return true;
+    }
+  }
+
+  return false;
 }
 
 function withCalendarDays(interactive: Element[], doc: Document): Element[] {

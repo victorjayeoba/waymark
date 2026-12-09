@@ -322,6 +322,21 @@ describe("snapshot limits", () => {
     expect(snapshot.omitted).toBe(250);
     expect(formatSnapshot(snapshot)).toContain("(250 more elements not shown)");
   });
+
+  it("keeps a popup's own buttons when a long calendar fills the cap", () => {
+    const month = (name: string) =>
+      `<div><b>${name} 2027</b><div>${Array.from({ length: 28 }, (_, day) => `<span>${day + 1}</span>`).join("")}</div></div>`;
+
+    document.title = "Pick a date";
+    document.body.innerHTML = `${Array.from({ length: 140 }, (_, index) => `<button>Item ${index}</button>`).join("")}
+      ${["January", "February"].map(month).join("")}
+      <button>Done</button>`;
+
+    const text = buildSnapshot(document).snapshot.elements.join(" | ");
+
+    expect(text).toContain('button "Done"');
+    expect(text).toContain('date="1 Jan 2027"');
+  });
 });
 
 describe("error and status messages", () => {

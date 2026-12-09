@@ -135,13 +135,34 @@ export function dateShownIn(index: number, wanted: string): boolean {
     return false;
   }
 
-  const text = fieldValue(field).toLowerCase();
+  return sameLabelFields(field).some((candidate) => showsDate(fieldValue(candidate), target));
+}
+
+// Google Flights opens a copy of the field inside its calendar popup; the date shows there first.
+function sameLabelFields(field: Element): Element[] {
+  const label = field.getAttribute("aria-label");
+
+  if (!label) {
+    return [field];
+  }
+
+  const twins = Array.from(document.querySelectorAll("input")).filter(
+    (input) => input !== field && input.getAttribute("aria-label") === label && isVisible(input),
+  );
+
+  return [field, ...twins];
+}
+
+function showsDate(value: string, target: CalendarDate): boolean {
+  const text = value.toLowerCase();
   const numbers = (text.match(/\d+/g) ?? []).map(Number);
   const named = monthPattern.exec(text);
   const month = named ? monthIndex(named[1] ?? "") === target.month : false;
+  // Fields like Google's "Wed, Jan 20" leave the year out; the calendar already picked it.
+  const yearShown = /\b\d{4}\b/.test(text);
 
   return (
-    numbers.includes(target.year) &&
+    (!yearShown || numbers.includes(target.year)) &&
     numbers.includes(target.day) &&
     (month || numbers.includes(target.month + 1))
   );
