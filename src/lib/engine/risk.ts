@@ -124,6 +124,10 @@ export function confirmDescription(action: PageAction, targetLine: string | unde
     return `picking ${action.date} in ${target}`;
   }
 
+  if (action.kind === "upload") {
+    return `uploading ${action.files.join(", ")} into ${target}`;
+  }
+
   if (action.kind === "click_at") {
     const position = `at (${action.x}, ${action.y})`;
 

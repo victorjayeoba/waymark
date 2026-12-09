@@ -243,6 +243,15 @@ function templateStep(step: RecordedStep, values: Values, nextUnnamed: () => str
     return { ...step, action: { ...action, date: `{${blank}}` } };
   }
 
+  // A file is always the user's own, so it is a blank even when the AI didn't name one.
+  if (action.kind === "upload") {
+    const name = blank ?? (values.file === undefined ? "file" : nextUnnamed());
+
+    values[name] ??= action.files.join("\n");
+
+    return { ...step, action: { ...action, files: [`{${name}}`] } };
+  }
+
   if (action.kind === "click" && blank && value && step.fingerprint) {
     const templated = templateFingerprint(step.fingerprint, blank, value);
 
@@ -373,6 +382,13 @@ function fillAction(action: PageAction, values: Values): PageAction {
     return { ...action, date: fillText(action.date, values) };
   }
 
+  if (action.kind === "upload") {
+    return {
+      ...action,
+      files: action.files.flatMap((file) => fillText(file, values).split("\n")).filter(Boolean),
+    };
+  }
+
   if (action.kind === "goto") {
     return { ...action, url: fillText(action.url, values) };
   }
@@ -455,6 +471,10 @@ function stepTexts(step: RouteStep): string[] {
 
   if (action.kind === "pick_date") {
     return [action.date, ...texts];
+  }
+
+  if (action.kind === "upload") {
+    return [...action.files, ...texts];
   }
 
   if (action.kind === "goto") {

@@ -26,6 +26,7 @@ export type PageAction =
   | { kind: "type"; index: number; text: string }
   | { kind: "select"; index: number; option: string }
   | { kind: "pick_date"; index: number; date: string }
+  | { kind: "upload"; index: number; files: string[] }
   | { kind: "press"; key: KeyName }
   | { kind: "scroll"; direction: ScrollDirection }
   | { kind: "goto"; url: string }
@@ -404,6 +405,20 @@ export type CursorRequest = {
   y: number;
 };
 
+export type FileTargetRequest = {
+  type: "file-target";
+  index: number;
+};
+
+export type FileTarget = { token: string; multiple: boolean } | null;
+
+export type FilesSetRequest = {
+  type: "files-set";
+  token: string;
+};
+
+export type FilesSet = { names: string[]; empty: string[] } | null;
+
 export type ContentRequest =
   | SnapshotRequest
   | LocateRequest
@@ -429,7 +444,9 @@ export type ContentRequest =
   | OverlayRequest
   | CursorRequest
   | WatchRequest
-  | WatchedRequest;
+  | WatchedRequest
+  | FileTargetRequest
+  | FilesSetRequest;
 
 export type TabTarget = {
   tabId?: number;
@@ -527,6 +544,8 @@ export type ContentResponses = {
   cursor: null;
   watch: boolean;
   watched: boolean;
+  "file-target": FileTarget;
+  "files-set": FilesSet;
 };
 
 export type PanelResponses = {

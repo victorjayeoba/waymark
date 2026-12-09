@@ -629,7 +629,9 @@ function detailsOf(element: Element, role: string, name: string): string[] {
     details.push(`placeholder=${JSON.stringify(truncate(placeholder, maxNameLength))}`);
   }
 
-  if (element instanceof HTMLSelectElement) {
+  if (element instanceof HTMLInputElement && element.type === "file") {
+    details.push(...fileDetails(element));
+  } else if (element instanceof HTMLSelectElement) {
     details.push(...selectDetails(element));
   } else if (isTextEntry(element)) {
     details.push(hasEnteredText(element) ? "filled" : "empty");
@@ -798,6 +800,17 @@ function isFormControl(
     element instanceof HTMLSelectElement ||
     element instanceof HTMLTextAreaElement
   );
+}
+
+function fileDetails(input: HTMLInputElement): string[] {
+  const accept = cleanText(input.accept);
+  const count = input.files?.length ?? 0;
+
+  return [
+    accept ? `accepts=${JSON.stringify(truncate(accept, maxNameLength))}` : "",
+    input.multiple ? "multiple" : "",
+    count > 0 ? `${count} file${count === 1 ? "" : "s"} chosen` : "empty",
+  ].filter((detail) => detail !== "");
 }
 
 function isTextEntry(element: Element): boolean {

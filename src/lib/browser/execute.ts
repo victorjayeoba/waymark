@@ -7,8 +7,11 @@ import {
   isAttached,
   pressKey,
   replaceText,
+  setFilesOn,
+  setFilesThroughPicker,
   typeKeys,
 } from "./input";
+import { blockedUploadReason, fileName, fileTokenAttribute } from "./files";
 import { askTab } from "../messages";
 import { getPasswordForUrl } from "../memory/secrets";
 import type {
@@ -25,6 +28,7 @@ import type {
 type TypeAction = Extract<PageAction, { kind: "type" }>;
 type SelectAction = Extract<PageAction, { kind: "select" }>;
 type PickDateAction = Extract<PageAction, { kind: "pick_date" }>;
+type UploadAction = Extract<PageAction, { kind: "upload" }>;
 
 type SecretTyping =
   | { kind: "normal" }
@@ -42,6 +46,7 @@ const maxCalendarSteps = 30;
 const loadPollMilliseconds = 150;
 const loadCapMilliseconds = 15000;
 const navigationStartCapMilliseconds = 4000;
+const pickerWaitMilliseconds = 3000;
 const detachedNotice =
   "The debugging bar was closed, so Waymark switched to simulated input for the rest of this run.";
 const noDebuggerNotice =
@@ -175,6 +180,17 @@ async function performAction(
     return fromResult(result, "page");
   }
 
+  if (action.kind === "upload") {
+    return useDebugger
+      ? upload(tabId, action)
+      : {
+          label: describeAction(action),
+          ok: false,
+          via: "synthetic",
+          error: "Uploading needs the debugging bar. Close nothing and try again.",
+        };
+  }
+
   if (!useDebugger) {
     return fromResult(await askTab(tabId, { type: "synthetic", action }), "synthetic");
   }
@@ -225,6 +241,65 @@ async function performAction(
   await replaceText(tabId, action.text);
 
   return { label: `Typed into ${located.data.label}`, ok: true, via: "debugger" };
+}
+
+// The file input behind the chosen element gets the files straight away; when Waymark can't reach
+// one (it's built when the button is clicked), the button is clicked and the picker is caught.
+async function upload(tabId: number, action: UploadAction): Promise<ActionStepResult> {
+  const fail = (error: string): ActionStepResult => ({
+    label: describeAction(action),
+    ok: false,
+    via: "debugger",
+    error,
+  });
+  const blocked = action.files.map(blockedUploadReason).find((reason) => reason !== null);
+
+  if (action.files.length === 0) {
+    return fail("No file was given to upload.");
+  }
+
+  if (blocked) {
+    return fail(blocked);
+  }
+
+  const target = await askTab(tabId, { type: "file-target", index: action.index });
+
+  if (target && !target.multiple && action.files.length > 1) {
+    await askTab(tabId, { type: "files-set", token: target.token });
+    return fail("This field takes one file. Upload one at a time.");
+  }
+
+  let done = false;
+
+  if (target) {
+    const selector = `input[${fileTokenAttribute}="${target.token}"]`;
+
+    done = await setFilesOn(tabId, selector, action.files);
+
+    const set = await askTab(tabId, { type: "files-set", token: target.token });
+
+    if (set && set.empty.length > 0) {
+      return fail(`${set.empty.join(", ")} came through empty. Check the file's path.`);
+    }
+  }
+
+  if (!done) {
+    done = await setFilesThroughPicker(
+      tabId,
+      action.files,
+      () => clickIndex(tabId, action.index),
+      pickerWaitMilliseconds,
+    );
+  }
+
+  if (!done) {
+    return fail("No file field or file picker opened here. Choose the page's upload button.");
+  }
+
+  const host = new URL((await browser.tabs.get(tabId)).url ?? "about:blank").host;
+  const names = action.files.map(fileName).join(", ");
+
+  return { label: `Uploaded ${names}${host ? ` to ${host}` : ""}`, ok: true, via: "debugger" };
 }
 
 // A custom dropdown is opened with a real click (unless its list is already open), filtered through
@@ -583,6 +658,10 @@ function describeAction(action: PageAction): string {
 
   if (action.kind === "pick_date") {
     return `Pick ${action.date} in [${action.index}]`;
+  }
+
+  if (action.kind === "upload") {
+    return `Upload ${action.files.map(fileName).join(", ")} into [${action.index}]`;
   }
 
   if (action.kind === "press") {

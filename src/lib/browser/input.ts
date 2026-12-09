@@ -115,6 +115,68 @@ export async function typeKeys(tabId: number, text: string) {
   }
 }
 
+// Chrome reads the files from disk itself, so their bytes never pass through Waymark or the AI.
+export async function setFilesOn(tabId: number, selector: string, files: string[]) {
+  const { root } = await sendFor<{ root: { nodeId: number } }>(tabId, "DOM.getDocument", {
+    depth: 0,
+  });
+  const { nodeId } = await sendFor<{ nodeId: number }>(tabId, "DOM.querySelector", {
+    nodeId: root.nodeId,
+    selector,
+  });
+
+  if (nodeId === 0) {
+    return false;
+  }
+
+  await send(tabId, "DOM.setFileInputFiles", { files, nodeId });
+
+  return true;
+}
+
+// A styled upload button opens the system file picker, which Waymark can't see or click. While the
+// button is clicked, Chrome hands over the picker's input instead of showing the window.
+export async function setFilesThroughPicker(
+  tabId: number,
+  files: string[],
+  open: () => Promise<void>,
+  waitMilliseconds: number,
+): Promise<boolean> {
+  let found: (backendNodeId: number | null) => void = () => undefined;
+  const opened = new Promise<number | null>((resolve) => {
+    found = resolve;
+    setTimeout(() => resolve(null), waitMilliseconds);
+  });
+  const listener = (source: { tabId?: number }, method: string, params?: object) => {
+    if (source.tabId === tabId && method === "Page.fileChooserOpened") {
+      found((params as { backendNodeId?: number } | undefined)?.backendNodeId ?? null);
+    }
+  };
+
+  browser.debugger.onEvent.addListener(listener);
+
+  try {
+    await send(tabId, "Page.enable", {});
+    await send(tabId, "Page.setInterceptFileChooserDialog", { enabled: true });
+    await open();
+
+    const backendNodeId = await opened;
+
+    if (backendNodeId === null) {
+      return false;
+    }
+
+    await send(tabId, "DOM.setFileInputFiles", { files, backendNodeId });
+
+    return true;
+  } finally {
+    browser.debugger.onEvent.removeListener(listener);
+    await send(tabId, "Page.setInterceptFileChooserDialog", { enabled: false }).catch(
+      () => undefined,
+    );
+  }
+}
+
 async function sendKey(tabId: number, definition: KeyDefinition) {
   await send(tabId, "Input.dispatchKeyEvent", { type: "keyDown", ...definition });
   await send(tabId, "Input.dispatchKeyEvent", { type: "keyUp", ...definition, text: undefined });
@@ -145,8 +207,12 @@ function characterKey(character: string): KeyDefinition {
 }
 
 async function send(tabId: number, method: string, params: Record<string, unknown>) {
+  await sendFor(tabId, method, params);
+}
+
+async function sendFor<T>(tabId: number, method: string, params: Record<string, unknown>) {
   try {
-    await browser.debugger.sendCommand({ tabId }, method, params);
+    return (await browser.debugger.sendCommand({ tabId }, method, params)) as T;
   } catch (error) {
     if (error instanceof Error && /attached|detached/i.test(error.message)) {
       attachedTabs.delete(tabId);
