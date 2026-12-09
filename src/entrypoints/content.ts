@@ -22,7 +22,7 @@ import { performSynthetic } from "@/lib/dom/synthetic";
 import { waitForSettle } from "@/lib/dom/wait";
 import { claudeStopMessage, isContentRequest } from "@/lib/messages";
 import { buildSnapshot } from "@/lib/dom/page";
-import { moveCursor, setOverlay } from "@/lib/dom/overlay";
+import { afterPaint, moveCursor, setOverlay } from "@/lib/dom/overlay";
 import type { ContentRequest } from "@/lib/types";
 
 export default defineContentScript({
@@ -129,6 +129,11 @@ async function handle(request: ContentRequest): Promise<unknown> {
 
   if (request.type === "overlay") {
     setOverlay(request.state, stopTask);
+
+    if (request.state === "capture") {
+      await afterPaint();
+    }
+
     return null;
   }
 
