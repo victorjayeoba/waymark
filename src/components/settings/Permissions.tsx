@@ -14,6 +14,10 @@ export function Permissions() {
             ? "Waymark acts without asking. It still asks before paying, ordering or adding a card."
             : "Waymark asks before it sends, deletes, creates, deploys or pays."}
         </p>
+        <p className="settings-text">
+          When an AI agent drives Waymark, the agent app's own permissions decide, so Waymark acts
+          without asking. The agent asks you in its chat before paying or ordering.
+        </p>
       </div>
       <label className="toggle">
         <span>Full access</span>

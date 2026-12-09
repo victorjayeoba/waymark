@@ -157,7 +157,7 @@ export type RunLog = {
 };
 
 export type ClaudeTool =
-  "start_task" | "replay_route" | "read_page" | "look" | "act" | "ask_user" | "finish_task";
+  "start_task" | "replay_route" | "read_page" | "look" | "act" | "finish_task";
 
 export type ClaudeImage = {
   mimeType: string;

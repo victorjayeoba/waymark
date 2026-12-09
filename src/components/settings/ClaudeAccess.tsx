@@ -12,13 +12,14 @@ export function ClaudeAccess({ status }: ClaudeAccessProps) {
   return (
     <section className="settings-card">
       <div className="settings-intro">
-        <h2 className="settings-heading">Claude</h2>
+        <h2 className="settings-heading">AI agents</h2>
         <p className="settings-text">
-          Let Claude Code or Claude Desktop drive Waymark. Its steps show here.
+          Let an MCP agent app drive Waymark: Claude, Codex, Cursor, LM Studio or your own. Its
+          steps show here.
         </p>
       </div>
       <label className="toggle">
-        <span>Let Claude use Waymark</span>
+        <span>Let AI agents use Waymark</span>
         <input
           className="switch"
           type="checkbox"
@@ -29,13 +30,14 @@ export function ClaudeAccess({ status }: ClaudeAccessProps) {
       {status === "connected" ? (
         <p className="connection connected">
           <Check size={14} strokeWidth={1.5} />
-          Connected to Claude
+          Connected to your agent
         </p>
       ) : null}
       {status === "waiting" ? (
         <p className="connection testing">
           <Unplug size={14} strokeWidth={1.5} />
-          Claude isn't open. It connects when you start Claude Code or Claude Desktop.
+          No agent is connected. It connects within 30 seconds of opening an app that has the
+          Waymark helper added.
         </p>
       ) : null}
     </section>

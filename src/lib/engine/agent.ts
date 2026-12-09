@@ -132,7 +132,7 @@ export function newRunContext(task: string, deps: AgentDeps): RunContext {
 
 export function withoutAi(deps: AgentDeps): AgentDeps {
   const error =
-    "No AI is set up, so Waymark can't fix this from here. Add one in Settings, or ask Claude.";
+    "No AI is set up, so Waymark can't fix this from here. Add one in Settings, or ask your agent.";
 
   return {
     ...deps,

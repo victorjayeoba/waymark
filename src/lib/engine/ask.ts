@@ -74,7 +74,7 @@ export async function askForDetails(
   const answer = await deps.ask(question);
 
   if (answer.kind === "cancelled") {
-    deps.progress.end(id, "done", `${question.text} Answered in Claude.`);
+    deps.progress.end(id, "done", `${question.text} Your agent asks you.`);
     return { kind: "cancelled" };
   }
 
@@ -171,6 +171,11 @@ async function ask(context: RunContext, question: Question): Promise<PickedAnswe
   stats.questionsAsked += 1;
 
   const answer = await deps.ask(question);
+
+  if (answer.kind === "cancelled") {
+    deps.progress.end(id, "done", `${question.text} Your agent asks you.`);
+    return null;
+  }
 
   if (answer.kind !== "option" && answer.kind !== "text") {
     deps.progress.end(id, "stopped", `${question.text} Stopped by you.`);
