@@ -36,6 +36,8 @@ const typedCheckDelayMilliseconds = 100;
 const optionWaitMilliseconds = 1500;
 const reclickDelayMilliseconds = 400;
 const calendarSettleMilliseconds = 250;
+const calendarReclickMilliseconds = 1000;
+const calendarOpenWaitMilliseconds = 3000;
 const maxCalendarSteps = 30;
 const loadPollMilliseconds = 150;
 const loadCapMilliseconds = 15000;
@@ -274,7 +276,8 @@ async function pickDate(tabId: number, action: PickDateAction): Promise<ActionSt
     error,
   });
   let useArrows = false;
-  let opened = false;
+  let openedAt: number | null = null;
+  let openClicks = 0;
   let controlledFrom: number | null = null;
 
   for (let turn = 0; turn < maxCalendarSteps; turn += 1) {
@@ -293,13 +296,20 @@ async function pickDate(tabId: number, action: PickDateAction): Promise<ActionSt
       return { label: `Set the date ${action.date}`, ok: true, via: "page" };
     }
 
+    // On a freshly loaded page the first click can open nothing, so click once more before giving up.
     if (next.kind === "open") {
-      if (opened) {
+      const waited = openedAt === null ? 0 : Date.now() - openedAt;
+
+      if (openClicks === 0 || (openClicks === 1 && waited > calendarReclickMilliseconds)) {
+        openedAt ??= Date.now();
+        openClicks += 1;
+        await clickIndex(tabId, action.index);
+      } else if (waited > calendarOpenWaitMilliseconds) {
         return fail("No calendar opened. Click the field or its calendar icon first.");
+      } else {
+        turn -= 1;
       }
 
-      opened = true;
-      await clickIndex(tabId, action.index);
       await delay(calendarSettleMilliseconds);
       continue;
     }
