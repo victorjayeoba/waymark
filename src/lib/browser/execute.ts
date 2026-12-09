@@ -41,6 +41,7 @@ const calendarOpenWaitMilliseconds = 3000;
 const maxCalendarSteps = 30;
 const loadPollMilliseconds = 150;
 const loadCapMilliseconds = 15000;
+const navigationStartCapMilliseconds = 4000;
 const detachedNotice =
   "The debugging bar was closed, so Waymark switched to simulated input for the rest of this run.";
 const noDebuggerNotice =
@@ -63,6 +64,7 @@ export async function runActions(
 
   try {
     for (const action of actions) {
+      const urlBefore = (await browser.tabs.get(tabId)).url;
       let step = await runAction(tabId, action, useDebugger);
 
       if (useDebugger && !step.ok && !isAttached(tabId)) {
@@ -75,6 +77,10 @@ export async function runActions(
 
       if (!step.ok) {
         break;
+      }
+
+      if (step.fingerprint?.tag === "a") {
+        await waitForNavigationStart(tabId, urlBefore);
       }
 
       await settle(tabId);
@@ -602,6 +608,22 @@ async function settle(tabId: number) {
     await askTab(tabId, { type: "settle" });
   } catch {
     return;
+  }
+}
+
+// Some sites hold a link click while their tracking runs (Jumia waits 3 seconds), so the old page
+// is still showing when the usual settle time is up.
+async function waitForNavigationStart(tabId: number, urlBefore: string | undefined) {
+  const deadline = Date.now() + navigationStartCapMilliseconds;
+
+  while (Date.now() < deadline) {
+    const tab = await browser.tabs.get(tabId);
+
+    if (tab.status === "loading" || tab.url !== urlBefore) {
+      return;
+    }
+
+    await delay(loadPollMilliseconds);
   }
 }
 

@@ -363,3 +363,22 @@ describe("error and status messages", () => {
     expect(buildSnapshot(document).snapshot.elements[0]).toMatch(/ invalid$/);
   });
 });
+
+describe("buildSnapshot with labels", () => {
+  it("lists a label that opens a CSS dropdown, but not one for a visible field", () => {
+    document.body.innerHTML = `
+      <input type="checkbox" id="sort" style="display:none">
+      <label for="sort"><span>Popularity</span></label>
+      <input type="checkbox" id="slide" style="display:none">
+      <label for="slide"></label>
+      <label for="email">Email</label>
+      <input id="email" type="email">
+    `;
+
+    const lines = buildSnapshot(document).snapshot.elements;
+
+    expect(lines.some((line) => line.includes("Popularity"))).toBe(true);
+    expect(lines.filter((line) => line.includes("Email"))).toHaveLength(1);
+    expect(lines).toHaveLength(2);
+  });
+});
