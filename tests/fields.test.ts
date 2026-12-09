@@ -48,6 +48,13 @@ describe("typedState", () => {
     expect(typedState(field('<input value="+234 07">'), "08031234567")).toBe("differs");
     expect(typedState(field('<input value="02 Jan 2015">'), "14/Mar/1994")).toBe("differs");
   });
+
+  it("notices when the keys went into a search box that opened on top", () => {
+    const original = field('<input value=""><input id="popup" value="London">');
+
+    document.querySelector<HTMLInputElement>("#popup")?.focus();
+    expect(typedState(original, "London")).toBe("moved");
+  });
 });
 
 describe("isReadOnlyField", () => {

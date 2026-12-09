@@ -25,6 +25,13 @@ export function typedState(element: Element, text: string): TypedState {
     return "matches";
   }
 
+  // Search boxes like Google Flights' open a second input on click, and the keys land there.
+  const focused = document.activeElement;
+
+  if (focused && focused !== element && normalize(fieldValue(focused)).includes(typed)) {
+    return "moved";
+  }
+
   return shown === "" ? "empty" : "differs";
 }
 

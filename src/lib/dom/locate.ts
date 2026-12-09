@@ -87,8 +87,12 @@ async function locateOnce(index: number): Promise<LocateResult> {
     return missing(index);
   }
 
-  element.scrollIntoView({ block: "center", inline: "center" });
-  await delay(scrollSettleMilliseconds);
+  // Scrolling an element that is already on screen can shift overflow:hidden popups (Google's
+  // calendar moves 20px), so only scroll when part of it is out of view.
+  if (!fullyInView(element)) {
+    element.scrollIntoView({ block: "center", inline: "center" });
+    await delay(scrollSettleMilliseconds);
+  }
 
   const before = element.getBoundingClientRect();
 
@@ -120,6 +124,17 @@ async function locateOnce(index: number): Promise<LocateResult> {
   }
 
   return { ok: true, data: { ...point, label } };
+}
+
+function fullyInView(element: Element): boolean {
+  const rect = element.getBoundingClientRect();
+
+  return (
+    rect.top >= 0 &&
+    rect.left >= 0 &&
+    rect.bottom <= window.innerHeight &&
+    rect.right <= window.innerWidth
+  );
 }
 
 function describeBlocker(hit: Element | null): string {

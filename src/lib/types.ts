@@ -343,6 +343,15 @@ export type CalendarStepRequest = {
   useArrows: boolean;
 };
 
+export type WatchRequest = {
+  type: "watch";
+  index: number;
+};
+
+export type WatchedRequest = {
+  type: "watched";
+};
+
 export type DateShownRequest = {
   type: "date-shown";
   index: number;
@@ -380,7 +389,7 @@ export type FieldsRequest = {
   phase: FieldPhase;
 };
 
-export type TypedState = "matches" | "differs" | "empty";
+export type TypedState = "matches" | "moved" | "differs" | "empty";
 
 export type OverlayState = "working" | "waiting" | "hidden" | "capture" | "restore";
 
@@ -418,7 +427,9 @@ export type ContentRequest =
   | TotalRequest
   | FieldsRequest
   | OverlayRequest
-  | CursorRequest;
+  | CursorRequest
+  | WatchRequest
+  | WatchedRequest;
 
 export type TabTarget = {
   tabId?: number;
@@ -447,6 +458,7 @@ export type PanelRequest =
   | (CloseControlRequest & TabTarget)
   | (FieldsRequest & TabTarget)
   | (TotalRequest & TabTarget)
+  | (OverlayRequest & TabTarget)
   | RunActionsRequest
   | ReleaseRequest
   | ScreenshotRequest;
@@ -513,6 +525,8 @@ export type ContentResponses = {
   fields: string[];
   overlay: null;
   cursor: null;
+  watch: boolean;
+  watched: boolean;
 };
 
 export type PanelResponses = {
@@ -521,6 +535,7 @@ export type PanelResponses = {
   target: Result<TargetResult>;
   "run-actions": Result<ActionReport>;
   release: Result<null>;
+  overlay: Result<null>;
   screenshot: Result<Screenshot>;
   point: Result<{ label: string }>;
   choices: Result<Choice[]>;

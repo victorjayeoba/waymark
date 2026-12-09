@@ -1,5 +1,12 @@
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import { cursorPosition, moveCursor, overlayLabel, setOverlay } from "../src/lib/dom/overlay";
+import {
+  cursorPosition,
+  glideMilliseconds,
+  moveCursor,
+  overlayLabel,
+  placeCursor,
+  setOverlay,
+} from "../src/lib/dom/overlay";
 import { buildSnapshot } from "../src/lib/dom/page";
 
 const noop = () => undefined;
@@ -33,10 +40,10 @@ describe("overlay", () => {
     const host = document.querySelector("waymark-overlay") as HTMLElement;
 
     setOverlay("capture", noop);
-    expect(host.style.visibility).toBe("hidden");
+    expect(host.style.display).toBe("none");
 
     setOverlay("restore", noop);
-    expect(host.style.visibility).toBe("");
+    expect(host.style.display).toBe("");
   });
 
   it("moves the cursor to the click point and shows the overlay if needed", async () => {
@@ -49,6 +56,21 @@ describe("overlay", () => {
 
     expect(document.querySelector("waymark-overlay")).not.toBeNull();
     expect(cursorPosition()).toEqual({ x: 120, y: 80 });
+  });
+
+  it("takes longer for longer moves, within limits", () => {
+    const origin = { x: 0, y: 0 };
+
+    expect(glideMilliseconds(origin, { x: 10, y: 0 })).toBe(200);
+    expect(glideMilliseconds(origin, { x: 500, y: 0 })).toBe(300);
+    expect(glideMilliseconds(origin, { x: 3000, y: 0 })).toBe(600);
+  });
+
+  it("puts the cursor back where it was after a page change", () => {
+    setOverlay("working", noop);
+    placeCursor(300, 200);
+
+    expect(cursorPosition()).toEqual({ x: 300, y: 200 });
   });
 
   it("stays out of the page summary", () => {

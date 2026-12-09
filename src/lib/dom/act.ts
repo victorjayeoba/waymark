@@ -176,13 +176,15 @@ function normalizeForCheck(text: string): string {
   return cleanText(text).toLowerCase();
 }
 
+// Some sites (Google Flights) point aria-controls at an empty list and render the options elsewhere,
+// so an empty linked list falls back to every open option on the page.
 function visibleOptions(combobox: Element): Element[] {
+  const usable = (options: Element[]) =>
+    options.filter((option) => isVisible(option) && !isDisabled(option));
   const list = controlledList(combobox);
-  const options = list
-    ? Array.from(list.querySelectorAll("[role=option]"))
-    : queryAllDeep(document, "[role=option]");
+  const own = list ? usable(Array.from(list.querySelectorAll("[role=option]"))) : [];
 
-  return options.filter((option) => isVisible(option) && !isDisabled(option));
+  return own.length > 0 ? own : usable(queryAllDeep(document, "[role=option]"));
 }
 
 function controlledList(combobox: Element): Element | null {

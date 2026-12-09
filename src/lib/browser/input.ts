@@ -63,13 +63,20 @@ export async function detach(tabId: number) {
   }
 }
 
-export async function click(tabId: number, point: Point) {
+export async function click(tabId: number, point: Point, beforePress?: () => Promise<unknown>) {
   const base = { x: point.x, y: point.y, button: "left", clickCount: 1 };
 
   // The visible cursor is a courtesy: a page that can't show it (chrome://, PDFs) still gets the click.
   await askTab(tabId, { type: "cursor", x: point.x, y: point.y }).catch(() => undefined);
 
+  const shown = overlays.get(tabId);
+
+  if (shown) {
+    shown.cursor = { x: point.x, y: point.y };
+  }
+
   await send(tabId, "Input.dispatchMouseEvent", { type: "mouseMoved", x: point.x, y: point.y });
+  await beforePress?.();
   await send(tabId, "Input.dispatchMouseEvent", { ...base, type: "mousePressed" });
   await send(tabId, "Input.dispatchMouseEvent", { ...base, type: "mouseReleased" });
 }
@@ -149,6 +156,19 @@ async function send(tabId: number, method: string, params: Record<string, unknow
   }
 }
 
+// shortcut: kept in the worker's memory, so a worker restart forgets it until the next action.
+const overlays = new Map<number, { state: OverlayState; cursor?: Point }>();
+
+export function overlayFor(tabId: number) {
+  return overlays.get(tabId) ?? null;
+}
+
 export async function showOverlay(tabId: number, state: OverlayState) {
+  if (state === "hidden") {
+    overlays.delete(tabId);
+  } else if (state === "working" || state === "waiting") {
+    overlays.set(tabId, { ...overlays.get(tabId), state });
+  }
+
   await askTab(tabId, { type: "overlay", state }).catch(() => undefined);
 }

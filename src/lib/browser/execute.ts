@@ -16,6 +16,7 @@ import type {
   ActionStepResult,
   DescribedElement,
   InputMethod,
+  LocatedElement,
   PageAction,
   Result,
   TypedState,
@@ -33,6 +34,7 @@ type SecretTyping =
 const settleStartMilliseconds = 250;
 const typedCheckDelayMilliseconds = 100;
 const optionWaitMilliseconds = 1500;
+const reclickDelayMilliseconds = 400;
 const calendarSettleMilliseconds = 250;
 const maxCalendarSteps = 30;
 const loadPollMilliseconds = 150;
@@ -206,11 +208,11 @@ async function performAction(
     };
   }
 
-  await click(tabId, located.data);
-
   if (action.kind === "click") {
-    return { label: `Clicked ${located.data.label}`, ok: true, via: "debugger" };
+    return clickAndCheck(tabId, action.index, located.data);
   }
+
+  await click(tabId, located.data);
 
   await replaceText(tabId, action.text);
 
@@ -339,6 +341,42 @@ async function pickDate(tabId: number, action: PickDateAction): Promise<ActionSt
   return fail("Waymark couldn't reach that month in the calendar.");
 }
 
+// Busy pages (Google's calendar while prices load) can swallow a real click. When nothing on the
+// page changed and choosing again is harmless (a day, an option, a tab), Waymark clicks once more.
+async function clickAndCheck(
+  tabId: number,
+  index: number,
+  point: LocatedElement,
+): Promise<ActionStepResult> {
+  let reselectable = false;
+
+  await click(tabId, point, async () => {
+    reselectable = await askTab(tabId, { type: "watch", index }).catch(() => false);
+  });
+
+  const label = `Clicked ${point.label}`;
+
+  if (!reselectable || (await askTab(tabId, { type: "watched" }).catch(() => true))) {
+    return { label, ok: true, via: "debugger" };
+  }
+
+  await delay(reclickDelayMilliseconds);
+
+  const again = await askTab(tabId, { type: "locate", index });
+
+  if (!again.ok) {
+    return { label, ok: true, via: "debugger" };
+  }
+
+  await click(tabId, again.data);
+
+  return {
+    label: `${label} (clicked twice: the first click changed nothing)`,
+    ok: true,
+    via: "debugger",
+  };
+}
+
 async function clickIndex(tabId: number, index: number) {
   const located = await askTab(tabId, { type: "locate", index });
 
@@ -365,7 +403,7 @@ async function typeAndCheck(
 
   const state = await typedStateOf(tabId, action.index, action.text);
 
-  if (!useDebugger || state === "matches" || state === null) {
+  if (!useDebugger || state === "matches" || state === "moved" || state === null) {
     return withTypedState(step, state);
   }
 
@@ -431,6 +469,10 @@ function withTypedState(step: ActionStepResult, state: TypedState | null): Actio
 
   if (state === "differs") {
     return { ...step, label: `${step.label}, but ${differsNote}` };
+  }
+
+  if (state === "moved") {
+    return { ...step, label: `${step.label} (it went into the search box that opened)` };
   }
 
   return step;

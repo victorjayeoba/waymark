@@ -4,7 +4,7 @@ import { intakeDetails, matchRoute, planNextStep, repairStep } from "./planner";
 import { waitForCheck } from "./replay";
 import { getRoutes, recordRouteResult, saveRoute } from "../memory/routes";
 import { providerById } from "../ai/providers";
-import type { Answer, Question, Settings, WaitNotice } from "../types";
+import type { Answer, OverlayState, Question, Settings, WaitNotice } from "../types";
 
 type AgentDepsOptions = {
   tabId: number;
@@ -61,6 +61,10 @@ export function createAgentDeps(options: AgentDepsOptions): AgentDeps {
 
 export async function releaseTab(tabId: number) {
   await sendToBackground({ type: "release", tabId });
+}
+
+export async function showTabOverlay(tabId: number, state: OverlayState) {
+  await sendToBackground({ type: "overlay", tabId, state }).catch(() => undefined);
 }
 
 function providerWaitNotice(settings: Settings, progress: Progress): WaitNotice {

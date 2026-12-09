@@ -20,10 +20,11 @@ import { withSecret } from "@/lib/dom/handoff";
 import { closeControlFor, inspectPoint, locate } from "@/lib/dom/locate";
 import { performSynthetic } from "@/lib/dom/synthetic";
 import { waitForSettle } from "@/lib/dom/wait";
-import { claudeStopMessage, isContentRequest } from "@/lib/messages";
+import { claudeStopMessage, isContentRequest, overlayRestoreMessage } from "@/lib/messages";
 import { buildSnapshot } from "@/lib/dom/page";
-import { afterPaint, moveCursor, setOverlay } from "@/lib/dom/overlay";
-import type { ContentRequest } from "@/lib/types";
+import { afterPaint, moveCursor, placeCursor, setOverlay } from "@/lib/dom/overlay";
+import { changedSinceWatch, watchChanges } from "@/lib/dom/watch";
+import type { ContentRequest, OverlayState, Point } from "@/lib/types";
 
 export default defineContentScript({
   matches: ["<all_urls>"],
@@ -37,8 +38,27 @@ export default defineContentScript({
 
       return true;
     });
+
+    void restoreOverlay();
   },
 });
+
+// A new page in a running task gets its outline and cursor back straight away.
+async function restoreOverlay() {
+  const shown: { state: OverlayState; cursor?: Point } | null = await browser.runtime
+    .sendMessage(overlayRestoreMessage)
+    .catch(() => null);
+
+  if (!shown) {
+    return;
+  }
+
+  setOverlay(shown.state, stopTask);
+
+  if (shown.cursor) {
+    placeCursor(shown.cursor.x, shown.cursor.y);
+  }
+}
 
 async function handle(request: ContentRequest): Promise<unknown> {
   if (request.type === "snapshot") {
@@ -140,6 +160,14 @@ async function handle(request: ContentRequest): Promise<unknown> {
   if (request.type === "cursor") {
     await moveCursor(request.x, request.y, stopTask);
     return null;
+  }
+
+  if (request.type === "watch") {
+    return watchChanges(request.index);
+  }
+
+  if (request.type === "watched") {
+    return await changedSinceWatch();
   }
 
   if (request.type === "fields") {
