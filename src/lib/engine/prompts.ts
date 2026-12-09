@@ -58,6 +58,7 @@ Rules:
 - Never repeat an action that already succeeded. If "What happened so far" shows a step already done, look for proof on the page (a confirmation, a counter, a cart or results page) and finish with status "done" when the proof is there.
 - Do only what the user asked. Never go past the point they asked for. Never guess payment details.
 - For a dropdown, use "select" with the option's text, even when it isn't a native list. For a date field that opens a calendar, use "pick_date" on the field with the date as YYYY-MM-DD; Waymark opens the calendar, moves to the month and picks the day.
+- To attach a file, use "upload" on the file field or the page's upload button, with "files" set to the full paths the user gave (and "blank": "file"). Waymark sets the files without opening the file picker. Upload only files the user named for this task.
 - Fill forms with the details the user gave (names, dates, phone, email). Only paying is off limits: a task that ends in a payment (a booking, an order) is done when the payment page is open. Waymark runs nothing after the payment step the user approves, and when that step opens a new page it ends the task there and saves the route itself. If the payment opens on the same page instead, reply with status "done" and a check for it (a heading like "Payment"), never the amount, and say in the summary that the user pays there. Never choose a payment method or enter card details.
 - Before a payment step, compare the page's total with the price you picked. Name any extras the site added (insurance, seats, bags) and remove them if the user didn't ask for them; if they can't be removed, say so in the summary.
 - If the task needs a choice the user didn't give (a size, colour, date, time slot or plan), never pick one yourself. Reply with status "ask" so the user can choose.
@@ -83,6 +84,7 @@ Reply with one JSON object only. While working, use this shape:
     { "do": "type", "el": 3, "text": "red dress", "blank": "item", "risk": "safe" },
     { "do": "select", "el": 7, "option": "M", "blank": "size", "risk": "safe" },
     { "do": "pick_date", "el": 9, "date": "2026-12-20", "blank": "date", "risk": "safe" },
+    { "do": "upload", "el": 11, "files": ["/Users/name/Documents/resume.pdf"], "blank": "file", "risk": "safe" },
     { "do": "press", "key": "Enter", "risk": "safe" },
     { "do": "scroll", "direction": "down", "risk": "safe" },
     { "do": "goto", "url": "https://example.com/page", "risk": "safe" }
@@ -235,6 +237,20 @@ const actionSchema = z.discriminatedUnion(
         ...rest,
       })),
     z
+      .object({
+        do: z.literal("upload"),
+        el: elementNumber,
+        files: z
+          .union([z.string().transform((file) => [file]), z.array(z.string())])
+          .pipe(z.array(z.string().trim().min(1)).min(1, { error: '"files" needs a file path.' })),
+        ...actionExtras,
+      })
+      .transform(({ do: _do, el, ...rest }): PlannedAction => ({
+        kind: "upload",
+        index: el,
+        ...rest,
+      })),
+    z
       .object({ do: z.literal("press"), key: keyName, ...actionExtras })
       .transform(({ do: _do, ...rest }): PlannedAction => ({ kind: "press", ...rest })),
     z
@@ -265,7 +281,7 @@ const actionSchema = z.discriminatedUnion(
         ...rest,
       })),
   ],
-  { error: '"do" must be click, type, select, pick_date, press, scroll or goto.' },
+  { error: '"do" must be click, type, select, pick_date, upload, press, scroll or goto.' },
 );
 
 const checkSchema = z.discriminatedUnion(
@@ -626,6 +642,10 @@ function savedStepVerb(action: PageAction): string {
 
   if (action.kind === "pick_date") {
     return `pick the date "${action.date}" in`;
+  }
+
+  if (action.kind === "upload") {
+    return "upload a file into";
   }
 
   return "click";

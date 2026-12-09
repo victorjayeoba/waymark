@@ -34,6 +34,8 @@ const contentRequestTypes = new Set([
   "cursor",
   "watch",
   "watched",
+  "file-target",
+  "files-set",
 ]);
 const panelRequestTypes = new Set([
   "snapshot",

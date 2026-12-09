@@ -51,6 +51,12 @@ function parseCommand(command: string): PageAction | null {
     return { kind: "select", index: Number(select[1]), option: select[2].trim() };
   }
 
+  const upload = /^upload\s+(\d+)\s+(.+)$/i.exec(command);
+
+  if (upload?.[2]) {
+    return { kind: "upload", index: Number(upload[1]), files: [upload[2].trim()] };
+  }
+
   const press = /^press\s+(\w+)$/i.exec(command);
   const key = press?.[1] ? keyNames[press[1].toLowerCase()] : undefined;
 

@@ -16,6 +16,7 @@ import {
   selectText,
   typedState,
 } from "@/lib/dom/fields";
+import { fileTarget, filesSet } from "@/lib/dom/files";
 import { withSecret } from "@/lib/dom/handoff";
 import { closeControlFor, inspectPoint, locate } from "@/lib/dom/locate";
 import { performSynthetic } from "@/lib/dom/synthetic";
@@ -67,6 +68,14 @@ async function handle(request: ContentRequest): Promise<unknown> {
     rememberElements(result.elements);
 
     return result.snapshot;
+  }
+
+  if (request.type === "file-target") {
+    return fileTarget(request.index);
+  }
+
+  if (request.type === "files-set") {
+    return filesSet(request.token);
   }
 
   if (request.type === "locate") {

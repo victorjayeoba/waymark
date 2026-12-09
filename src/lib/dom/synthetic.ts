@@ -27,6 +27,10 @@ export async function performSynthetic(action: PageAction): Promise<Result<{ lab
     return { ok: false, error: "Picking a date needs real input. Click the field and its day." };
   }
 
+  if (action.kind === "upload") {
+    return { ok: false, error: "Uploading a file needs the debugging bar." };
+  }
+
   if (action.kind === "click_at") {
     const hit = deepElementFromPoint(action.x, action.y);
 
