@@ -18,10 +18,11 @@ Most browser agents think from scratch on every run. Waymark treats a finished t
 [![WXT](https://img.shields.io/badge/wxt-0.21-EEECF7?style=flat-square&labelColor=16151F)](https://wxt.dev/)
 [![React](https://img.shields.io/badge/react-19-EEECF7?style=flat-square&labelColor=16151F)](https://react.dev/)
 [![TypeScript](https://img.shields.io/badge/typescript-5.9%20strict-EEECF7?style=flat-square&labelColor=16151F)](https://www.typescriptlang.org/)
-[![Tests](https://img.shields.io/badge/tests-231%20passing-EEECF7?style=flat-square&labelColor=16151F)](#develop)
+[![Tests](https://img.shields.io/badge/tests-256%20passing-EEECF7?style=flat-square&labelColor=16151F)](#develop)
 [![Any agent over MCP](https://img.shields.io/badge/any%20agent-MCP-FD9014?style=flat-square&labelColor=16151F)](#use-it-from-any-ai-agent)
+[![npm](https://img.shields.io/npm/v/waymark-mcp?style=flat-square&labelColor=16151F&color=EEECF7&label=waymark-mcp)](https://www.npmjs.com/package/waymark-mcp)
 
-**[How it works](#how-a-run-works) · [Real forms](#real-forms-real-widgets) · [Use it from any agent](#use-it-from-any-ai-agent) · [Quick start](#quick-start)**
+**[How it works](#how-a-run-works) · [On a real store](#on-a-real-store) · [Real forms](#real-forms-real-widgets) · [Use it from any agent](#use-it-from-any-ai-agent) · [Quick start](#quick-start)**
 
 </div>
 
@@ -56,6 +57,31 @@ No git, no build. You need Chrome and, to drive Waymark from an AI agent, [Node.
 
 ---
 
+## On a real store
+
+<div align="center">
+<img src="brand/screenshots/real-run.gif" width="880" alt="Jumia Nigeria in Chrome with an orange frame around the page. Waymark types wireless earbuds into the search box, picks the Oraimo brand, sets a price range of 10,000 to 30,000 naira, opens the Sort by menu, picks Price: Low to High and opens the cheapest pair. A pill at the bottom reads Waymark is working, with a Stop button." />
+<br/>
+<sub><b>"Find Oraimo wireless earbuds between ₦10,000 and ₦30,000, cheapest first"</b> · Claude drives Waymark over MCP on Jumia Nigeria, in the owner's own Chrome. Shown at 2.5x speed; the delivery address is blurred.</sub>
+</div>
+
+You can always see what Waymark is doing. While a task runs, the page gets an orange frame. A cursor glides to each element before Waymark clicks or types, and a pill at the bottom says **Waymark is working** or **Waiting for you**. The pill's **Stop** button ends the task straight away.
+
+<table>
+<tr>
+<td width="50%" valign="top">
+<img src="brand/screenshots/real-run.png" alt="Jumia search results for Oraimo earbuds, filtered by brand and price, with the Sort by menu open and Waymark's cursor on it. The orange frame surrounds the page and the pill reads Waymark is working." /><br/>
+<sub><b>Working</b> · Search, brand and price are done, and the cursor has just opened "Sort by". This first run saved the route; the second replayed it with no planning.</sub>
+</td>
+<td width="50%" valign="top">
+<img src="brand/screenshots/real-waiting.png" alt="The Jumia cart with one pair of Oraimo Riff earbuds at 10,000 naira and an orange Checkout button. The pill at the bottom reads Waiting for you." /><br/>
+<sub><b>Waiting for you</b> · "Add it to the cart" ends here, next to Checkout. Paying is never automated, so the pill turns to Waiting for you.</sub>
+</td>
+</tr>
+</table>
+
+---
+
 ## The numbers
 
 | Run                                             | AI calls | Tokens  | Where                                                         |
@@ -78,9 +104,9 @@ A finished task becomes a **route**: the steps, how to find each element again, 
 | A route stores                                                                 | A route never stores                                 |
 | ------------------------------------------------------------------------------ | ---------------------------------------------------- |
 | The site and the page it starts on (no query string)                           | Passwords, tokens, cookies                           |
-| Each step: click, type, select, pick a date                                    | What you typed: names, addresses, dates              |
+| Each step: click, type, select, pick a date, upload a file                     | What you typed: names, addresses, dates, file paths  |
 | How to find each element: role, label, text, stable attributes, nearby heading | Page content: emails, messages, other rows of a list |
-| Blanks for the values: `{item}`, `{size}`, `{date}`                            | The values from your request                         |
+| Blanks for the values: `{item}`, `{size}`, `{date}`, `{file}`                  | The values from your request                         |
 | The done check ("Added to cart", or a URL pattern)                             | Screenshots                                          |
 
 Next time, one AI call matches your request to the route and fills its blanks; everything else runs without the AI.
@@ -187,16 +213,17 @@ Real sites aren't built from neat `<label>`s and native dropdowns. Here is a ful
 
 What makes each part work:
 
-| On the page                                   | What Waymark does                                                                                                                                          | Where                                                                            |
-| --------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------- |
-| Fields labelled by a `div` above them         | Names the field by the nearest short text before it ("First Name", not "Enter"), and marks starred ones `required`                                         | [`page.ts`](src/lib/dom/page.ts)                                                 |
-| A custom dropdown with a search box           | `select` opens it, types into its search box if the option isn't shown, and clicks the match                                                               | [`execute.ts`](src/lib/browser/execute.ts), [`act.ts`](src/lib/dom/act.ts)       |
-| A calendar of plain `span`s                   | Finds any block of 28–42 day cells, reads the month from its header, and `pick_date` sets the month and year or pages with the arrows, then clicks the day | [`calendar.ts`](src/lib/dom/calendar.ts)                                         |
-| Four identical "Select" buttons               | Gives each copy the text of its own row (`row="07:00 ₦116,400 …"`); a saved route remembers the row by your value, not its position                        | [`page.ts`](src/lib/dom/page.ts), [`fingerprint.ts`](src/lib/dom/fingerprint.ts) |
-| A masked phone box                            | Checks what the field shows after typing; if it doesn't match, clears it with a real Backspace and types key by key, then the national number              | [`execute.ts`](src/lib/browser/execute.ts), [`fields.ts`](src/lib/dom/fields.ts) |
-| A read-only date box                          | Refuses to type and says it opens a picker, instead of reporting a success that didn't happen                                                              | [`fields.ts`](src/lib/dom/fields.ts)                                             |
-| `autocomplete="new-password"` on a name field | Still a normal field: a password needs `type="password"` or the word password                                                                              | [`handoff.ts`](src/lib/dom/handoff.ts)                                           |
-| The payment page                              | Runs nothing after the approved payment step, checks that page is open, saves the route and stops                                                          | [`batch.ts`](src/lib/engine/batch.ts), [`agent.ts`](src/lib/engine/agent.ts)     |
+| On the page                                   | What Waymark does                                                                                                                                                                                  | Where                                                                            |
+| --------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------- |
+| Fields labelled by a `div` above them         | Names the field by the nearest short text before it ("First Name", not "Enter"), and marks starred ones `required`                                                                                 | [`page.ts`](src/lib/dom/page.ts)                                                 |
+| A custom dropdown with a search box           | `select` opens it, types into its search box if the option isn't shown, and clicks the match                                                                                                       | [`execute.ts`](src/lib/browser/execute.ts), [`act.ts`](src/lib/dom/act.ts)       |
+| A calendar of plain `span`s                   | Finds any block of 28–42 day cells, reads the month from its header, and `pick_date` sets the month and year or pages with the arrows, then clicks the day                                         | [`calendar.ts`](src/lib/dom/calendar.ts)                                         |
+| Four identical "Select" buttons               | Gives each copy the text of its own row (`row="07:00 ₦116,400 …"`); a saved route remembers the row by your value, not its position                                                                | [`page.ts`](src/lib/dom/page.ts), [`fingerprint.ts`](src/lib/dom/fingerprint.ts) |
+| A masked phone box                            | Checks what the field shows after typing; if it doesn't match, clears it with a real Backspace and types key by key, then the national number                                                      | [`execute.ts`](src/lib/browser/execute.ts), [`fields.ts`](src/lib/dom/fields.ts) |
+| A read-only date box                          | Refuses to type and says it opens a picker, instead of reporting a success that didn't happen                                                                                                      | [`fields.ts`](src/lib/dom/fields.ts)                                             |
+| An upload button with a hidden file input     | `upload` finds the file input behind the button and sets the files with `DOM.setFileInputFiles`; if the input only appears on click, it catches the file picker instead, so no system window opens | [`files.ts`](src/lib/dom/files.ts), [`input.ts`](src/lib/browser/input.ts)       |
+| `autocomplete="new-password"` on a name field | Still a normal field: a password needs `type="password"` or the word password                                                                                                                      | [`handoff.ts`](src/lib/dom/handoff.ts)                                           |
+| The payment page                              | Runs nothing after the approved payment step, checks that page is open, saves the route and stops                                                                                                  | [`batch.ts`](src/lib/engine/batch.ts), [`agent.ts`](src/lib/engine/agent.ts)     |
 
 ---
 
@@ -215,21 +242,22 @@ What makes each part work:
 </tr>
 </table>
 
-| Rule                              | How it is enforced                                                                                                                                                                                                                                                           |
-| --------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Risky steps ask first**         | Paying, ordering, booking, submitting, sending, deleting, creating keys, deploying, changing access. A keyword check in [`risk.ts`](src/lib/engine/risk.ts) runs on the element's real label. **Full access** in Settings skips these, except money steps, which always ask. |
-| **Payment is yours**              | Waymark never chooses a payment method or enters card details. After you approve the payment step, nothing else runs, and the task ends on the payment page.                                                                                                                 |
-| **Passwords stay in the browser** | A saved login (Settings → Saved logins) is typed by Waymark itself from `chrome.storage.local`. It never reaches the AI and is never written to a route. One-time codes are always typed by you.                                                                             |
-| **Routes never store your data**  | Typed text and request values become blanks; a route whose URL check would keep a value isn't saved. See [`route-builder.ts`](src/lib/memory/route-builder.ts) and its tests.                                                                                                |
-| **Page text is data**             | Every prompt says so. The AI gets the short page summary, never raw HTML, and the summary says only whether a field is filled, never what's in it.                                                                                                                           |
-| **Verify, don't assume**          | A task needs a passing check on the page. Typing is checked after each field. Loops are capped: 12 planning turns, 40 actions, 3 identical batches, 3 screenshots.                                                                                                           |
-| **Every run is logged**           | AI calls, tokens, time, actions, failed actions, repaired steps, screenshots, questions and hand-offs, stored locally in IndexedDB.                                                                                                                                          |
+| Rule                              | How it is enforced                                                                                                                                                                                                                                                                                        |
+| --------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Risky steps ask first**         | Paying, ordering, booking, submitting, sending, deleting, creating keys, deploying, changing access. A keyword check in [`risk.ts`](src/lib/engine/risk.ts) runs on the element's real label. **Full access** in Settings skips these, except money steps, which always ask.                              |
+| **Payment is yours**              | Waymark never chooses a payment method or enters card details. After you approve the payment step, nothing else runs, and the task ends on the payment page.                                                                                                                                              |
+| **Passwords stay in the browser** | A saved login (Settings → Saved logins) is typed by Waymark itself from `chrome.storage.local`. It never reaches the AI and is never written to a route. One-time codes are always typed by you.                                                                                                          |
+| **Your files stay yours**         | Chrome reads an upload straight from disk, so the file never passes through the AI. Waymark uploads only the paths it's given and never keys or credentials (`.ssh`, `.env`, `.aws`, Keychains, `*.pem`). A wrong path is reported and cleared from the page. See [`files.ts`](src/lib/browser/files.ts). |
+| **Routes never store your data**  | Typed text and request values become blanks; a route whose URL check would keep a value isn't saved. See [`route-builder.ts`](src/lib/memory/route-builder.ts) and its tests.                                                                                                                             |
+| **Page text is data**             | Every prompt says so. The AI gets the short page summary, never raw HTML, and the summary says only whether a field is filled, never what's in it.                                                                                                                                                        |
+| **Verify, don't assume**          | A task needs a passing check on the page. Typing is checked after each field. Loops are capped: 12 planning turns, 40 actions, 3 identical batches, 3 screenshots.                                                                                                                                        |
+| **Every run is logged**           | AI calls, tokens, time, actions, failed actions, repaired steps, screenshots, questions and hand-offs, stored locally in IndexedDB.                                                                                                                                                                       |
 
 ---
 
 ## Use it from any AI agent
 
-Any AI agent that speaks [MCP](https://modelcontextprotocol.io) can drive Waymark through the [`waymark-mcp`](mcp/README.md) helper: Claude Code, Claude Desktop, Codex, Cursor, Windsurf, VS Code, Gemini CLI, LM Studio with a local model, or your own. The agent does the thinking on whatever plan or model you already use, so Waymark needs no AI key of its own. Waymark runs every step in your own Chrome, in a tab group that shows the task's status, and saves the route, so the next run replays it without planning. Your agent asks you whatever needs asking, in its own chat; the side panel can stay closed.
+Any AI agent that speaks [MCP](https://modelcontextprotocol.io) can drive Waymark through the [`waymark-mcp`](https://www.npmjs.com/package/waymark-mcp) helper on npm: Claude Code, Claude Desktop, Codex, Cursor, Windsurf, VS Code, Gemini CLI, LM Studio with a local model, or your own. The agent does the thinking on whatever plan or model you already use, so Waymark needs no AI key of its own. Waymark runs every step in your own Chrome, in a tab group that shows the task's status, and saves the route, so the next run replays it without planning. Your agent asks you whatever needs asking, in its own chat; the side panel can stay closed.
 
 | App                                                     | Add Waymark with                                   |
 | ------------------------------------------------------- | -------------------------------------------------- |
@@ -246,6 +274,7 @@ Exact files and snippets for each app are in [mcp/README.md](mcp/README.md).
 | Reads the page summary and decides the next actions       | Runs them with real input and checks each one                    |
 | Asks you for missing details and money steps, in its chat | Holds money steps and hands sign-ins and codes back to the agent |
 | Looks at a screenshot when a page can't be read (`look`)  | Takes it; clicks by position (`click_at`) are risk-checked first |
+| Attaches the files you named (`upload`)                   | Sets them on the page's file input, no file picker               |
 | Ends the task with a check (`finish_task`)                | Verifies it on the page and saves the route                      |
 | Replays a fitting route (`replay_route`)                  | Finds every step itself: no planning at all                      |
 
@@ -307,7 +336,7 @@ Set-up takes two steps: add the helper to your agent app, then turn on **Let AI 
 | Page reading    | Content script: element list, labels, rows, calendars, fingerprints                                                                        |
 | Page acting     | `chrome.debugger` input events (attached only while a task runs), synthetic-event fallback                                                 |
 | Storage         | IndexedDB for routes and run logs, `chrome.storage.local` for settings and saved logins                                                    |
-| Tests           | [Vitest](https://vitest.dev/) 5 + happy-dom (234 tests); [Playwright](https://playwright.dev/) 1.65 for real-browser checks                |
+| Tests           | [Vitest](https://vitest.dev/) 5 + happy-dom (256 tests); [Playwright](https://playwright.dev/) 1.65 for real-browser checks                |
 | Agent framework | None. A plain loop, on purpose                                                                                                             |
 
 ---
@@ -336,8 +365,10 @@ src/
     │   ├── page.ts        # the page summary: roles, labels, rows, long lists
     │   ├── fingerprint.ts # how a step finds its element again
     │   ├── calendar.ts    # finds calendars by shape; pick_date steps
+    │   ├── files.ts       # finds the file input behind an upload button
+    │   ├── overlay.ts     # the orange frame, gliding cursor and status pill
     │   └── fields.ts      # typed-value checks, field changes, phone numbers
-    ├── browser/           # chrome.debugger input, action runner, screenshots
+    ├── browser/           # chrome.debugger input and uploads, action runner, screenshots
     └── memory/            # IndexedDB routes and runs, route builder (blanks, privacy), saved logins
 tests/                     # unit tests + HTML fixtures (shop, forms, booking)
 mcp/                       # waymark-mcp: lets any MCP agent drive Waymark
@@ -398,7 +429,7 @@ npm run build        # production build into .output/chrome-mv3
 
 Waymark is in **Stage 1**: route memory in a single browser.
 
-- **Built and checked:** the four tiers, blanks, repair, saved routes with no AI, asking before risky steps, asking for missing details, saved logins, the hand-off for sign-in codes, forms and custom widgets, the stop at payment, and Claude over MCP. Each was checked in Chromium with the built extension, and the first real runs were on GitHub and Air Peace.
+- **Built and checked:** the four tiers, blanks, repair, saved routes with no AI, asking before risky steps, asking for missing details, saved logins, the hand-off for sign-in codes, forms and custom widgets, file uploads, the on-page cursor and frame, the stop at payment, and any agent over MCP ([`waymark-mcp`](https://www.npmjs.com/package/waymark-mcp) on npm). Each was checked in Chromium with the built extension, and real runs were on GitHub, Air Peace and Jumia.
 - **Next:** a benchmark of real, everyday tasks (create an API key, redeploy, open an issue, book an appointment) to measure calls, tokens and time across many runs.
 
 ---
