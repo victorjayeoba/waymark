@@ -18,7 +18,7 @@ Most browser agents think from scratch on every run. Waymark treats a finished t
 [![WXT](https://img.shields.io/badge/wxt-0.21-EEECF7?style=flat-square&labelColor=16151F)](https://wxt.dev/)
 [![React](https://img.shields.io/badge/react-19-EEECF7?style=flat-square&labelColor=16151F)](https://react.dev/)
 [![TypeScript](https://img.shields.io/badge/typescript-5.9%20strict-EEECF7?style=flat-square&labelColor=16151F)](https://www.typescriptlang.org/)
-[![Tests](https://img.shields.io/badge/tests-234%20passing-EEECF7?style=flat-square&labelColor=16151F)](#develop)
+[![Tests](https://img.shields.io/badge/tests-231%20passing-EEECF7?style=flat-square&labelColor=16151F)](#develop)
 [![Any agent over MCP](https://img.shields.io/badge/any%20agent-MCP-FD9014?style=flat-square&labelColor=16151F)](#use-it-from-any-ai-agent)
 
 **[How it works](#how-a-run-works) · [Real forms](#real-forms-real-widgets) · [Use it from any agent](#use-it-from-any-ai-agent) · [Quick start](#quick-start)**
