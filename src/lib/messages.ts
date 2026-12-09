@@ -30,6 +30,10 @@ const contentRequestTypes = new Set([
   "phone-text",
   "total",
   "fields",
+  "overlay",
+  "cursor",
+  "watch",
+  "watched",
 ]);
 const panelRequestTypes = new Set([
   "snapshot",
@@ -37,6 +41,7 @@ const panelRequestTypes = new Set([
   "target",
   "run-actions",
   "release",
+  "overlay",
   "screenshot",
   "point",
   "choices",
@@ -57,6 +62,12 @@ export const claudeStopMessage = { type: "claude-stop" } as const;
 
 export function isClaudeStop(value: unknown): boolean {
   return isObject(value) && value.type === claudeStopMessage.type;
+}
+
+export const overlayRestoreMessage = { type: "overlay-restore" } as const;
+
+export function isOverlayRestore(value: unknown): boolean {
+  return isObject(value) && value.type === overlayRestoreMessage.type;
 }
 
 export function isContentRequest(value: unknown): value is ContentRequest {

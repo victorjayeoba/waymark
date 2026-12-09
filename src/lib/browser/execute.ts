@@ -16,6 +16,7 @@ import type {
   ActionStepResult,
   DescribedElement,
   InputMethod,
+  LocatedElement,
   PageAction,
   Result,
   TypedState,
@@ -33,7 +34,10 @@ type SecretTyping =
 const settleStartMilliseconds = 250;
 const typedCheckDelayMilliseconds = 100;
 const optionWaitMilliseconds = 1500;
+const reclickDelayMilliseconds = 400;
 const calendarSettleMilliseconds = 250;
+const calendarReclickMilliseconds = 1000;
+const calendarOpenWaitMilliseconds = 3000;
 const maxCalendarSteps = 30;
 const loadPollMilliseconds = 150;
 const loadCapMilliseconds = 15000;
@@ -206,11 +210,11 @@ async function performAction(
     };
   }
 
-  await click(tabId, located.data);
-
   if (action.kind === "click") {
-    return { label: `Clicked ${located.data.label}`, ok: true, via: "debugger" };
+    return clickAndCheck(tabId, action.index, located.data);
   }
+
+  await click(tabId, located.data);
 
   await replaceText(tabId, action.text);
 
@@ -272,7 +276,8 @@ async function pickDate(tabId: number, action: PickDateAction): Promise<ActionSt
     error,
   });
   let useArrows = false;
-  let opened = false;
+  let openedAt: number | null = null;
+  let openClicks = 0;
   let controlledFrom: number | null = null;
 
   for (let turn = 0; turn < maxCalendarSteps; turn += 1) {
@@ -291,13 +296,20 @@ async function pickDate(tabId: number, action: PickDateAction): Promise<ActionSt
       return { label: `Set the date ${action.date}`, ok: true, via: "page" };
     }
 
+    // On a freshly loaded page the first click can open nothing, so click once more before giving up.
     if (next.kind === "open") {
-      if (opened) {
+      const waited = openedAt === null ? 0 : Date.now() - openedAt;
+
+      if (openClicks === 0 || (openClicks === 1 && waited > calendarReclickMilliseconds)) {
+        openedAt ??= Date.now();
+        openClicks += 1;
+        await clickIndex(tabId, action.index);
+      } else if (waited > calendarOpenWaitMilliseconds) {
         return fail("No calendar opened. Click the field or its calendar icon first.");
+      } else {
+        turn -= 1;
       }
 
-      opened = true;
-      await clickIndex(tabId, action.index);
       await delay(calendarSettleMilliseconds);
       continue;
     }
@@ -339,6 +351,42 @@ async function pickDate(tabId: number, action: PickDateAction): Promise<ActionSt
   return fail("Waymark couldn't reach that month in the calendar.");
 }
 
+// Busy pages (Google's calendar while prices load) can swallow a real click. When nothing on the
+// page changed and choosing again is harmless (a day, an option, a tab), Waymark clicks once more.
+async function clickAndCheck(
+  tabId: number,
+  index: number,
+  point: LocatedElement,
+): Promise<ActionStepResult> {
+  let reselectable = false;
+
+  await click(tabId, point, async () => {
+    reselectable = await askTab(tabId, { type: "watch", index }).catch(() => false);
+  });
+
+  const label = `Clicked ${point.label}`;
+
+  if (!reselectable || (await askTab(tabId, { type: "watched" }).catch(() => true))) {
+    return { label, ok: true, via: "debugger" };
+  }
+
+  await delay(reclickDelayMilliseconds);
+
+  const again = await askTab(tabId, { type: "locate", index });
+
+  if (!again.ok) {
+    return { label, ok: true, via: "debugger" };
+  }
+
+  await click(tabId, again.data);
+
+  return {
+    label: `${label} (clicked twice: the first click changed nothing)`,
+    ok: true,
+    via: "debugger",
+  };
+}
+
 async function clickIndex(tabId: number, index: number) {
   const located = await askTab(tabId, { type: "locate", index });
 
@@ -365,7 +413,7 @@ async function typeAndCheck(
 
   const state = await typedStateOf(tabId, action.index, action.text);
 
-  if (!useDebugger || state === "matches" || state === null) {
+  if (!useDebugger || state === "matches" || state === "moved" || state === null) {
     return withTypedState(step, state);
   }
 
@@ -431,6 +479,10 @@ function withTypedState(step: ActionStepResult, state: TypedState | null): Actio
 
   if (state === "differs") {
     return { ...step, label: `${step.label}, but ${differsNote}` };
+  }
+
+  if (state === "moved") {
+    return { ...step, label: `${step.label} (it went into the search box that opened)` };
   }
 
   return step;

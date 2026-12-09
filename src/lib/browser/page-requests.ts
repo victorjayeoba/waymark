@@ -1,6 +1,6 @@
 import { browser } from "#imports";
 import { runActions } from "./execute";
-import { detach } from "./input";
+import { detach, showOverlay } from "./input";
 import { captureViewport } from "./screenshot";
 import { askTab } from "../messages";
 import type { PanelRequest, Result } from "../types";
@@ -22,6 +22,12 @@ export async function handlePageRequest(request: PanelRequest): Promise<Result<u
 
     if (request.type === "release") {
       await detach(tabId);
+      await showOverlay(tabId, "hidden");
+      return { ok: true, data: null };
+    }
+
+    if (request.type === "overlay") {
+      await showOverlay(tabId, request.state);
       return { ok: true, data: null };
     }
 

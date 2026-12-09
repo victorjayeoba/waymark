@@ -4,7 +4,7 @@ import { type ConfirmRequest, type Progress, runTask, withoutAi } from "@/lib/en
 import { fillKnownBlanks } from "@/lib/memory/route-builder";
 import { playChime } from "@/lib/browser/chime";
 import { parseCommands } from "@/lib/browser/commands";
-import { claudeStopMessage, requestFromPage } from "@/lib/messages";
+import { claudeStopMessage, isClaudeStop, requestFromPage } from "@/lib/messages";
 import { formatSnapshot } from "@/lib/dom/page";
 import { domainOf, saveRun } from "@/lib/memory/routes";
 import { claudeRunItem, fullAccessItem, loadSettings } from "@/lib/ai/settings";
@@ -20,7 +20,7 @@ import type {
   RunStep,
   TaskResult,
 } from "@/lib/types";
-import { createAgentDeps, releaseTab } from "@/lib/engine/agent-deps";
+import { createAgentDeps, releaseTab, showTabOverlay } from "@/lib/engine/agent-deps";
 import { createStep, finishAgentRun, markRunningSteps, runLog } from "@/lib/engine/runs";
 
 export type ChatState = ReturnType<typeof useChat>;
@@ -54,6 +54,8 @@ export function useChat() {
   const activeRunId = useRef<string | null>(null);
   const confirmRef = useRef<PendingConfirm | null>(null);
   const questionRef = useRef<PendingQuestion | null>(null);
+  const stopRef = useRef<() => void>(() => undefined);
+  const runTabRef = useRef<number | null>(null);
   const isRunning = runs.some((run) => run.status === "running");
 
   // Claude's tasks run in the background worker; the panel only shows them.
@@ -67,6 +69,19 @@ export function useChat() {
     void claudeRunItem.getValue().then(show);
 
     return claudeRunItem.watch(show);
+  }, []);
+
+  // The Stop button on the page's overlay stops a run the panel started too.
+  useEffect(() => {
+    const listener = (message: unknown, sender: { tab?: unknown }) => {
+      if (sender.tab && isClaudeStop(message)) {
+        stopRef.current();
+      }
+    };
+
+    browser.runtime.onMessage.addListener(listener);
+
+    return () => browser.runtime.onMessage.removeListener(listener);
   }, []);
 
   function updateRun(id: string, change: (run: Run) => Run) {
@@ -147,6 +162,9 @@ export function useChat() {
     const tabId = tab.id;
     const domain = domainOf(tab.url ?? "");
     const startedAt = Date.now();
+
+    runTabRef.current = tabId;
+    void showTabOverlay(tabId, "working");
     const deps = createAgentDeps({
       tabId,
       domain,
@@ -163,6 +181,7 @@ export function useChat() {
     try {
       result = await runTask(task, aiReady ? deps : withoutAi(deps), chosen);
     } finally {
+      runTabRef.current = null;
       await releaseTab(tabId);
     }
 
@@ -176,13 +195,22 @@ export function useChat() {
     updateRun(id, (run) => finishAgentRun(run, result));
   }
 
+  // The page outline turns yellow while the panel waits for an answer.
+  function showWaiting(waiting: boolean) {
+    if (runTabRef.current !== null) {
+      void showTabOverlay(runTabRef.current, waiting ? "waiting" : "working");
+    }
+  }
+
   function askToConfirm(request: ConfirmRequest): Promise<boolean> {
     void playChime().catch(() => undefined);
+    showWaiting(true);
 
     return new Promise((resolve) => {
       const pending: PendingConfirm = {
         request,
         answer: (approved) => {
+          showWaiting(false);
           confirmRef.current = null;
           setPendingConfirm(null);
           resolve(approved);
@@ -196,11 +224,13 @@ export function useChat() {
 
   function askQuestion(question: Question): Promise<Answer> {
     void playChime().catch(() => undefined);
+    showWaiting(true);
 
     return new Promise((resolve) => {
       const pending: PendingQuestion = {
         question,
         answer: (answer) => {
+          showWaiting(false);
           questionRef.current = null;
           setPendingQuestion(null);
           resolve(answer);
@@ -229,6 +259,8 @@ export function useChat() {
   async function runRoute(route: Route, values: Record<string, string>) {
     await runAgent(fillKnownBlanks(route.description, values), { route, values });
   }
+
+  stopRef.current = stop;
 
   function stop() {
     const id = activeRunId.current;
