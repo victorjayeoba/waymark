@@ -30,6 +30,8 @@ const contentRequestTypes = new Set([
   "phone-text",
   "total",
   "fields",
+  "overlay",
+  "cursor",
 ]);
 const panelRequestTypes = new Set([
   "snapshot",

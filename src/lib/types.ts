@@ -382,6 +382,19 @@ export type FieldsRequest = {
 
 export type TypedState = "matches" | "differs" | "empty";
 
+export type OverlayState = "working" | "waiting" | "hidden" | "capture" | "restore";
+
+export type OverlayRequest = {
+  type: "overlay";
+  state: OverlayState;
+};
+
+export type CursorRequest = {
+  type: "cursor";
+  x: number;
+  y: number;
+};
+
 export type ContentRequest =
   | SnapshotRequest
   | LocateRequest
@@ -403,7 +416,9 @@ export type ContentRequest =
   | SelectTextRequest
   | PhoneTextRequest
   | TotalRequest
-  | FieldsRequest;
+  | FieldsRequest
+  | OverlayRequest
+  | CursorRequest;
 
 export type TabTarget = {
   tabId?: number;
@@ -496,6 +511,8 @@ export type ContentResponses = {
   "phone-text": string | null;
   total: string | null;
   fields: string[];
+  overlay: null;
+  cursor: null;
 };
 
 export type PanelResponses = {

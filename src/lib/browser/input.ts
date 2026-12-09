@@ -1,5 +1,6 @@
 import { browser } from "#imports";
-import type { KeyName, Point } from "../types";
+import { askTab } from "../messages";
+import type { KeyName, OverlayState, Point } from "../types";
 
 type KeyDefinition = {
   key: string;
@@ -24,6 +25,7 @@ export function listenForDetach() {
   browser.debugger.onDetach.addListener((source) => {
     if (source.tabId !== undefined) {
       attachedTabs.delete(source.tabId);
+      void showOverlay(source.tabId, "hidden");
     }
   });
 }
@@ -52,6 +54,7 @@ export async function detach(tabId: number) {
   }
 
   attachedTabs.delete(tabId);
+  await showOverlay(tabId, "hidden");
 
   try {
     await browser.debugger.detach({ tabId });
@@ -62,6 +65,9 @@ export async function detach(tabId: number) {
 
 export async function click(tabId: number, point: Point) {
   const base = { x: point.x, y: point.y, button: "left", clickCount: 1 };
+
+  // The visible cursor is a courtesy: a page that can't show it (chrome://, PDFs) still gets the click.
+  await askTab(tabId, { type: "cursor", x: point.x, y: point.y }).catch(() => undefined);
 
   await send(tabId, "Input.dispatchMouseEvent", { type: "mouseMoved", x: point.x, y: point.y });
   await send(tabId, "Input.dispatchMouseEvent", { ...base, type: "mousePressed" });
@@ -141,4 +147,8 @@ async function send(tabId: number, method: string, params: Record<string, unknow
 
     throw error;
   }
+}
+
+export async function showOverlay(tabId: number, state: OverlayState) {
+  await askTab(tabId, { type: "overlay", state }).catch(() => undefined);
 }

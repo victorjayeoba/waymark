@@ -13,7 +13,7 @@ import {
 import { createStep, finishAgentRun, runLog } from "../engine/runs";
 import { parseClaudeCall, type requestFromPage } from "../messages";
 import { domainOf, saveRun } from "../memory/routes";
-import { detach } from "./input";
+import { detach, showOverlay } from "./input";
 import { handlePageRequest } from "./page-requests";
 import { groupTask, showTaskState, type TaskGroup } from "./task-group";
 import type { ClaudeCall, ClaudeLinkStatus, ClaudeReply, Run, TaskResult } from "../types";
@@ -133,6 +133,7 @@ async function handleCall(call: ClaudeCall): Promise<ClaudeReply> {
 
   if (!current.session.ended) {
     await showTaskState(current.group, "running");
+    await showOverlay(current.tabId, "working");
   }
 
   return settle(current, await callSession(current.session, call.tool, call.args));
@@ -177,6 +178,7 @@ async function startTask(value: unknown): Promise<ClaudeReply> {
   });
   const group = await groupTask(tabId, task);
 
+  await showOverlay(tabId, "working");
   publish(run);
 
   const { session, reply } = await startSession(task, deps);
@@ -192,6 +194,7 @@ async function settle(current: ClaudeTask, reply: SessionReply): Promise<ClaudeR
     await finishTask(current, reply.ended);
   } else if (reply.paused) {
     await showTaskState(current.group, "waiting");
+    await showOverlay(current.tabId, "waiting");
   }
 
   return toClaudeReply(reply);
@@ -201,6 +204,7 @@ async function finishTask(current: ClaudeTask, result: TaskResult) {
   Object.assign(current.run, finishAgentRun(current.run, result));
   publish(current.run);
   await showTaskState(current.group, result.outcome);
+  await showOverlay(current.tabId, "hidden");
   await detach(current.tabId);
   void saveRun({
     ...runLog(current.run.id, current.domain, current.run.startedAt, result),

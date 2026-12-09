@@ -12,7 +12,12 @@ export async function captureViewport(tabId: number): Promise<Result<Screenshot>
   }
 
   const viewport = await askTab(tabId, { type: "viewport" });
-  const captured = await browser.tabs.captureVisibleTab(tab.windowId, { format: "png" });
+
+  await askTab(tabId, { type: "overlay", state: "capture" }).catch(() => undefined);
+
+  const captured = await browser.tabs
+    .captureVisibleTab(tab.windowId, { format: "png" })
+    .finally(() => askTab(tabId, { type: "overlay", state: "restore" }).catch(() => undefined));
   const bitmap = await createImageBitmap(await (await fetch(captured)).blob(), {
     resizeWidth: viewport.width,
     resizeHeight: viewport.height,

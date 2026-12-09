@@ -4,7 +4,7 @@ import { type ConfirmRequest, type Progress, runTask, withoutAi } from "@/lib/en
 import { fillKnownBlanks } from "@/lib/memory/route-builder";
 import { playChime } from "@/lib/browser/chime";
 import { parseCommands } from "@/lib/browser/commands";
-import { claudeStopMessage, requestFromPage } from "@/lib/messages";
+import { claudeStopMessage, isClaudeStop, requestFromPage } from "@/lib/messages";
 import { formatSnapshot } from "@/lib/dom/page";
 import { domainOf, saveRun } from "@/lib/memory/routes";
 import { claudeRunItem, fullAccessItem, loadSettings } from "@/lib/ai/settings";
@@ -54,6 +54,7 @@ export function useChat() {
   const activeRunId = useRef<string | null>(null);
   const confirmRef = useRef<PendingConfirm | null>(null);
   const questionRef = useRef<PendingQuestion | null>(null);
+  const stopRef = useRef<() => void>(() => undefined);
   const isRunning = runs.some((run) => run.status === "running");
 
   // Claude's tasks run in the background worker; the panel only shows them.
@@ -67,6 +68,19 @@ export function useChat() {
     void claudeRunItem.getValue().then(show);
 
     return claudeRunItem.watch(show);
+  }, []);
+
+  // The Stop button on the page's overlay stops a run the panel started too.
+  useEffect(() => {
+    const listener = (message: unknown, sender: { tab?: unknown }) => {
+      if (sender.tab && isClaudeStop(message)) {
+        stopRef.current();
+      }
+    };
+
+    browser.runtime.onMessage.addListener(listener);
+
+    return () => browser.runtime.onMessage.removeListener(listener);
   }, []);
 
   function updateRun(id: string, change: (run: Run) => Run) {
@@ -229,6 +243,8 @@ export function useChat() {
   async function runRoute(route: Route, values: Record<string, string>) {
     await runAgent(fillKnownBlanks(route.description, values), { route, values });
   }
+
+  stopRef.current = stop;
 
   function stop() {
     const id = activeRunId.current;

@@ -20,8 +20,9 @@ import { withSecret } from "@/lib/dom/handoff";
 import { closeControlFor, inspectPoint, locate } from "@/lib/dom/locate";
 import { performSynthetic } from "@/lib/dom/synthetic";
 import { waitForSettle } from "@/lib/dom/wait";
-import { isContentRequest } from "@/lib/messages";
+import { claudeStopMessage, isContentRequest } from "@/lib/messages";
 import { buildSnapshot } from "@/lib/dom/page";
+import { moveCursor, setOverlay } from "@/lib/dom/overlay";
 import type { ContentRequest } from "@/lib/types";
 
 export default defineContentScript({
@@ -126,6 +127,16 @@ async function handle(request: ContentRequest): Promise<unknown> {
     return element && isPhoneField(element) ? phoneTextFor(element, request.text) : null;
   }
 
+  if (request.type === "overlay") {
+    setOverlay(request.state, stopTask);
+    return null;
+  }
+
+  if (request.type === "cursor") {
+    await moveCursor(request.x, request.y, stopTask);
+    return null;
+  }
+
   if (request.type === "fields") {
     if (request.phase === "remember") {
       rememberFields();
@@ -136,4 +147,9 @@ async function handle(request: ContentRequest): Promise<unknown> {
   }
 
   return await performSynthetic(request.action);
+}
+
+function stopTask() {
+  setOverlay("hidden", stopTask);
+  void browser.runtime.sendMessage(claudeStopMessage).catch(() => undefined);
 }
