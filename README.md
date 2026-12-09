@@ -19,9 +19,9 @@ Most browser agents think from scratch on every run. Waymark treats a finished t
 [![React](https://img.shields.io/badge/react-19-EEECF7?style=flat-square&labelColor=16151F)](https://react.dev/)
 [![TypeScript](https://img.shields.io/badge/typescript-5.9%20strict-EEECF7?style=flat-square&labelColor=16151F)](https://www.typescriptlang.org/)
 [![Tests](https://img.shields.io/badge/tests-234%20passing-EEECF7?style=flat-square&labelColor=16151F)](#develop)
-[![Claude over MCP](https://img.shields.io/badge/claude-MCP-FD9014?style=flat-square&labelColor=16151F)](#use-it-from-claude)
+[![Any agent over MCP](https://img.shields.io/badge/any%20agent-MCP-FD9014?style=flat-square&labelColor=16151F)](#use-it-from-any-ai-agent)
 
-**[How it works](#how-a-run-works) · [Real forms](#real-forms-real-widgets) · [Use it from Claude](#use-it-from-claude) · [Try it](#getting-started)**
+**[How it works](#how-a-run-works) · [Real forms](#real-forms-real-widgets) · [Use it from any agent](#use-it-from-any-ai-agent) · [Try it](#getting-started)**
 
 </div>
 
@@ -210,14 +210,24 @@ What makes each part work:
 
 ---
 
-## Use it from Claude
+## Use it from any AI agent
 
-Claude Code or Claude Desktop can drive Waymark through the [`waymark-mcp`](mcp/README.md) helper. Claude does the thinking on your Claude plan, so no AI key is needed. Waymark still runs every step in your own Chrome, in a tab group that shows the task's status, and saves the route, so the next run replays it without planning. Claude asks you whatever needs asking, in its own chat; the side panel can stay closed.
+Any AI agent that speaks [MCP](https://modelcontextprotocol.io) can drive Waymark through the [`waymark-mcp`](mcp/README.md) helper: Claude Code, Claude Desktop, Codex, Cursor, Windsurf, VS Code, Gemini CLI, LM Studio with a local model, or your own. The agent does the thinking on whatever plan or model you already use, so Waymark needs no AI key of its own. Waymark runs every step in your own Chrome, in a tab group that shows the task's status, and saves the route, so the next run replays it without planning. Your agent asks you whatever needs asking, in its own chat; the side panel can stay closed.
 
-| Claude does                                               | Waymark does                                                     |
+| App                                                     | Add Waymark with                                        |
+| ------------------------------------------------------- | ------------------------------------------------------- |
+| Claude Code                                             | `claude mcp add waymark -- node /path/to/mcp/server.js` |
+| Codex CLI, ChatGPT desktop                              | `codex mcp add waymark -- node /path/to/mcp/server.js`  |
+| Claude Desktop, Cursor, Windsurf, Gemini CLI, LM Studio | an `mcpServers` entry in the app's MCP config file      |
+| VS Code (Copilot agent mode)                            | a `servers` entry in `.vscode/mcp.json`                 |
+| Anything else                                           | a stdio server: `node /path/to/mcp/server.js`           |
+
+Exact files and snippets for each app are in [mcp/README.md](mcp/README.md).
+
+| Your agent does                                           | Waymark does                                                     |
 | --------------------------------------------------------- | ---------------------------------------------------------------- |
 | Reads the page summary and decides the next actions       | Runs them with real input and checks each one                    |
-| Asks you for missing details and money steps, in its chat | Holds money steps and hands back sign-ins and codes to Claude    |
+| Asks you for missing details and money steps, in its chat | Holds money steps and hands sign-ins and codes back to the agent |
 | Looks at a screenshot when a page can't be read (`look`)  | Takes it; clicks by position (`click_at`) are risk-checked first |
 | Ends the task with a check (`finish_task`)                | Verifies it on the page and saves the route                      |
 | Replays a fitting route (`replay_route`)                  | Finds every step itself: no planning at all                      |
@@ -225,7 +235,7 @@ Claude Code or Claude Desktop can drive Waymark through the [`waymark-mcp`](mcp/
 ```mermaid
 sequenceDiagram
     autonumber
-    participant C as Claude Code / Desktop
+    participant C as Your agent
     participant H as waymark-mcp
     participant P as Waymark (background)
     participant S as Website
@@ -246,7 +256,7 @@ sequenceDiagram
     P-->>C: payment page open · task ended · route saved
 ```
 
-Set-up takes three steps: install the helper, add it to Claude, turn on **Let Claude use Waymark** in Settings. See [mcp/README.md](mcp/README.md).
+Set-up takes three steps: install the helper, add it to your agent app, turn on **Let AI agents use Waymark** in Settings. See [mcp/README.md](mcp/README.md).
 
 ---
 
@@ -260,7 +270,7 @@ Set-up takes three steps: install the helper, add it to Claude, turn on **Let Cl
 </td>
 <td width="50%" valign="top">
 <img src="brand/screenshots/settings.png" alt="Settings: AI provider set to Groq with a masked API key and the model openai/gpt-oss-120b, an empty vision model, Test connection and Save; Permissions with Full access off; Sound off; Saved logins with site, username and password fields; Claude with Let Claude use Waymark off." /><br/>
-<sub><b>Settings</b> · Your own key (it stays in this browser), an optional vision model, Full access (off), a chime when Waymark needs you, saved logins, and the switch that lets Claude drive.</sub>
+<sub><b>Settings</b> · Your own key (it stays in this browser), an optional vision model, Full access (off), a chime when Waymark needs you, saved logins, and the switch that lets AI agents drive.</sub>
 </td>
 </tr>
 </table>
@@ -276,7 +286,7 @@ Set-up takes three steps: install the helper, add it to Claude, turn on **Let Cl
 | Language        | TypeScript 5.9, `strict`, no `any`                                                                                                         |
 | Validation      | [Zod](https://zod.dev/) 4 for every AI reply and provider response                                                                         |
 | AI              | Any OpenAI-compatible chat API over plain `fetch`: Groq, OpenAI, OpenRouter or a custom endpoint. Your own key, stored only in the browser |
-| Claude          | [`waymark-mcp`](mcp/README.md): `@modelcontextprotocol/sdk` 1.32 over stdio, `ws` 8 to the side panel                                      |
+| Agents          | [`waymark-mcp`](mcp/README.md): `@modelcontextprotocol/sdk` 1.32 over stdio, `ws` 8 to the background worker                               |
 | Page reading    | Content script: element list, labels, rows, calendars, fingerprints                                                                        |
 | Page acting     | `chrome.debugger` input events (attached only while a task runs), synthetic-event fallback                                                 |
 | Storage         | IndexedDB for routes and run logs, `chrome.storage.local` for settings and saved logins                                                    |
@@ -294,14 +304,14 @@ src/
 │   ├── content.ts         # runs in the page: snapshot, find, act, check
 │   └── sidepanel/         # the chat UI
 ├── components/            # Header, chat (run cards, question and confirm cards), routes, settings
-├── hooks/                 # useChat runs tasks and logs them; useClaudeLink talks to waymark-mcp
+├── hooks/                 # useChat runs tasks and logs them; useClaudeLink shows the agent link
 └── lib/
     ├── types.ts           # every shared type
     ├── engine/
     │   ├── agent.ts       # ★ the run: replay → plan → look, limits, verify, stop at payment
     │   ├── replay.ts      # ★ tier 0 + tier 2: match, start page, replay, repair
     │   ├── batch.ts       # runs a batch of actions, approvals, hand-offs
-    │   ├── claude.ts      # Claude drives: start, replay, act, look, ask, finish
+    │   ├── claude.ts      # an agent drives: start, replay, act, look, finish
     │   ├── prompts.ts     # MATCH, PLAN, REPAIR, INTAKE prompts and strict reply parsing
     │   └── risk.ts        # the keyword safety net and confirm wording
     ├── ai/                # OpenAI-compatible client, providers, settings
@@ -313,7 +323,7 @@ src/
     ├── browser/           # chrome.debugger input, action runner, screenshots
     └── memory/            # IndexedDB routes and runs, route builder (blanks, privacy), saved logins
 tests/                     # unit tests + HTML fixtures (shop, forms, booking)
-mcp/                       # waymark-mcp: lets Claude Code or Claude Desktop drive Waymark
+mcp/                       # waymark-mcp: lets any MCP agent drive Waymark
 brand/                     # logo, icons, README screenshots
 ```
 
@@ -325,7 +335,7 @@ brand/                     # logo, icons, README screenshots
 
 - Node.js 22 or newer
 - Chrome (or another Chromium browser with side panels)
-- An API key for an OpenAI-compatible provider, for example [Groq](https://console.groq.com/), **or** Claude Code / Claude Desktop (then no key is needed)
+- An API key for an OpenAI-compatible provider, for example [Groq](https://console.groq.com/), **or** any MCP agent app such as Claude Code, Codex, Cursor or LM Studio (then no key is needed)
 
 ### Build and load
 
@@ -349,9 +359,9 @@ Open a website, describe the task in the side panel ("search for a red dress and
 
 Or open **Saved routes** from the menu (or tap the site name at the top), fill in a route's blanks and press **Run**: a replay with no AI call at all.
 
-### Use it from Claude
+### Use it from any AI agent
 
-Install the helper and add it to Claude Code or Claude Desktop as described in [mcp/README.md](mcp/README.md), then turn on **Let Claude use Waymark** in Settings. Ask Claude to do a task on the tab you have open; its steps show in the side panel.
+Install the helper and add it to your agent app as described in [mcp/README.md](mcp/README.md), then turn on **Let AI agents use Waymark** in Settings. Ask your agent for a task on the tab you have open; the tab moves into a tab group that shows its status.
 
 ### Develop
 

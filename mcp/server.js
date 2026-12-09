@@ -17,7 +17,7 @@ const takeoverWaitMilliseconds = 400;
 // Chrome lets an extension's background worker sleep after 30 idle seconds; a message keeps it awake.
 const pingMilliseconds = 20000;
 const notConnectedText =
-  "Waymark isn't connected. Ask the user to turn on 'Let Claude use Waymark' in the Waymark side panel's Settings in Chrome.";
+  "Waymark isn't connected. Ask the user to turn on 'Let AI agents use Waymark' in the Waymark side panel's Settings in Chrome, then try again within 30 seconds.";
 
 const instructions = `Waymark does tasks on websites in the user's own Chrome browser. Each task runs in its own tab, in a Chrome tab group that shows its status.
 For each task: call start_task, then replay_route when a saved route fits. Otherwise read the page, act on it until the task is done, and call finish_task with a check, so Waymark saves the route for next time.
@@ -319,7 +319,7 @@ async function acquirePort() {
     await delay(takeoverWaitMilliseconds);
   }
 
-  listenError = `Waymark couldn't take port ${port}. Close the other Claude windows, then start a new chat.`;
+  listenError = `Waymark couldn't take port ${port}. Close other agent apps using Waymark, then start a new chat.`;
   console.error(listenError);
 }
 
@@ -346,7 +346,7 @@ function tryListen() {
 
 function onConnection(socket, request) {
   if (request.headers[takeoverHeader] === "1") {
-    // A newer Claude window is taking over, so release the port and let it bind.
+    // A newer agent app is taking over, so release the port and let it bind.
     socket.close();
     stepDown();
     return;
@@ -386,7 +386,7 @@ function requestTakeover() {
 
 function stepDown() {
   for (const waiter of pending.values()) {
-    waiter.resolve({ text: "Waymark moved to a newer Claude window.", isError: true });
+    waiter.resolve({ text: "Waymark moved to a newer agent app or window.", isError: true });
   }
 
   pending.clear();
@@ -399,7 +399,7 @@ function delay(milliseconds) {
   return new Promise((resolve) => setTimeout(resolve, milliseconds));
 }
 
-// Replays and slow pages can take minutes, so progress keeps Claude from timing the call out.
+// Replays and slow pages can take minutes, so progress keeps the agent from timing the call out.
 async function withProgress(request, extra, work) {
   const progressToken = request.params._meta?.progressToken;
 

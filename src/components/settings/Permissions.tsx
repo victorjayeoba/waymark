@@ -15,8 +15,8 @@ export function Permissions() {
             : "Waymark asks before it sends, deletes, creates, deploys or pays."}
         </p>
         <p className="settings-text">
-          When Claude drives Waymark, Claude's own permissions decide, so Waymark acts without
-          asking. Claude asks you in its chat before paying or ordering.
+          When an AI agent drives Waymark, the agent app's own permissions decide, so Waymark acts
+          without asking. The agent asks you in its chat before paying or ordering.
         </p>
       </div>
       <label className="toggle">

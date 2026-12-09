@@ -72,7 +72,7 @@ export async function startSession(
   const claudeDeps: AgentDeps = {
     ...deps,
     // Claude is the brain, so a step that moved is handed back to Claude instead of Waymark's own AI.
-    repair: async () => ({ kind: "error", error: "Claude will find it instead." }),
+    repair: async () => ({ kind: "error", error: "Your agent will find it instead." }),
     // Claude's own permissions gate its calls, so only money steps still come back for an OK.
     fullAccess: true,
     confirm: async (request) => {
@@ -90,7 +90,7 @@ export async function startSession(
     },
   };
   const session: ClaudeSession = { context: newRunContext(task, claudeDeps), pause };
-  const started = deps.progress.start("Claude started this task");
+  const started = deps.progress.start("Your agent started this task");
 
   deps.progress.end(started, "done");
 
@@ -228,7 +228,7 @@ async function replay(
 
 async function page(session: ClaudeSession): Promise<SessionReply> {
   const { progress } = session.context.deps;
-  const reading = progress.start("Claude is reading the page");
+  const reading = progress.start("Your agent is reading the page");
   const page = await readPage(session);
 
   progress.end(reading, page.ok ? "done" : "failed");
@@ -241,8 +241,8 @@ async function look(session: ClaudeSession, args: Record<string, unknown>): Prom
   const waitSeconds = clampWait(args.waitSeconds);
   const id = deps.progress.start(
     waitSeconds > 0
-      ? `Claude is waiting ${waitSeconds}s, then looking at the page`
-      : "Claude is looking at the page",
+      ? `Your agent is waiting ${waitSeconds}s, then looking at the page`
+      : "Your agent is looking at the page",
   );
 
   if (waitSeconds > 0) {

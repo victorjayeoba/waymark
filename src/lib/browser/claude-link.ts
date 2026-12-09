@@ -96,7 +96,7 @@ async function connect() {
     }
 
     socket = null;
-    endClaudeTask("Claude disconnected, so Waymark stopped the task.");
+    endClaudeTask("Your agent disconnected, so Waymark stopped the task.");
     void setLinkStatus("waiting");
     setTimeout(() => void connect(), retryMilliseconds);
   };
@@ -145,7 +145,7 @@ async function startTask(value: unknown): Promise<ClaudeReply> {
     return { text: "Give the task in plain words.", isError: true };
   }
 
-  endClaudeTask("Claude started a new task.");
+  endClaudeTask("Your agent started a new task.");
 
   const [tab] = await browser.tabs.query({ active: true, lastFocusedWindow: true });
 
