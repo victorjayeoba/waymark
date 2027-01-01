@@ -44,6 +44,7 @@ describe("typedState", () => {
   });
 
   it("tells an empty field from one that shows something else", () => {
+    expect(typedState(field('<input value="LagosLagos">'), "Lagos")).toBe("differs");
     expect(typedState(field('<input value="">'), "Victor")).toBe("empty");
     expect(typedState(field('<input value="+234 07">'), "08031234567")).toBe("differs");
     expect(typedState(field('<input value="02 Jan 2015">'), "14/Mar/1994")).toBe("differs");

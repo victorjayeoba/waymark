@@ -31,9 +31,14 @@ type ClaudeTask = {
 const helperUrl = "ws://127.0.0.1:47621";
 const retryMilliseconds = 3000;
 const reconnectAlarm = "claude-link";
+// When the agent window that holds the connection closes, another one takes over within seconds, so
+// a task waits this long for it before it ends.
+const handoverMilliseconds = 15000;
 
 let socket: WebSocket | null = null;
 let active: ClaudeTask | null = null;
+let handover: ReturnType<typeof setTimeout> | undefined;
+let lastCall: Promise<unknown> = Promise.resolve();
 
 // The link lives in the background worker, so Claude can work with the side panel closed.
 export function startClaudeLink() {
@@ -82,7 +87,11 @@ async function connect() {
   socket = current;
   await setLinkStatus("waiting");
 
-  current.onopen = () => void setLinkStatus("connected");
+  current.onopen = () => {
+    clearTimeout(handover);
+    handover = undefined;
+    void setLinkStatus("connected");
+  };
   current.onmessage = (event) => {
     const call = parseClaudeCall(event.data);
 
@@ -96,7 +105,11 @@ async function connect() {
     }
 
     socket = null;
-    endClaudeTask("Your agent disconnected, so Waymark stopped the task.");
+    // Failed retries land here too, and must not restart the wait.
+    handover ??= setTimeout(
+      () => endClaudeTask("Your agent disconnected, so Waymark stopped the task."),
+      handoverMilliseconds,
+    );
     void setLinkStatus("waiting");
     setTimeout(() => void connect(), retryMilliseconds);
   };
@@ -110,7 +123,7 @@ async function setLinkStatus(status: ClaudeLinkStatus) {
 }
 
 async function answer(current: WebSocket, call: ClaudeCall) {
-  const reply = await handleCall(call).catch((error: unknown): ClaudeReply => ({
+  const reply = await inTurn(call).catch((error: unknown): ClaudeReply => ({
     text: `Waymark hit an error: ${error instanceof Error ? error.message : "unknown error"}`,
     isError: true,
   }));
@@ -118,6 +131,17 @@ async function answer(current: WebSocket, call: ClaudeCall) {
   if (current.readyState === WebSocket.OPEN) {
     current.send(JSON.stringify({ type: "reply", id: call.id, ...reply }));
   }
+}
+
+// A step sent through a helper that has since closed may still be running, so the next one waits for
+// it. A new task doesn't wait: starting it stops the old one.
+function inTurn(call: ClaudeCall): Promise<ClaudeReply> {
+  const reply =
+    call.tool === "start_task" ? handleCall(call) : lastCall.then(() => handleCall(call));
+
+  lastCall = reply.catch(() => undefined);
+
+  return reply;
 }
 
 async function handleCall(call: ClaudeCall): Promise<ClaudeReply> {

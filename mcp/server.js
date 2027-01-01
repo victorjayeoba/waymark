@@ -15,6 +15,8 @@ const maxMessageBytes = 1024 * 1024;
 // Every agent window starts a helper, but only one can own the port. The rest join it as peers and
 // send their calls through it.
 const peerHeader = "x-waymark-peer";
+// A peer whose task outlived the last owner says so when it joins the next one.
+const taskHeader = "x-waymark-task";
 // Helpers from 0.1.0 can't share, so they are asked to step down instead.
 const takeoverHeader = "x-waymark-takeover";
 const maxConnectAttempts = 8;
@@ -27,10 +29,16 @@ const extensionWaitMilliseconds = 35000;
 // A window that goes quiet for this long loses its task to the next one that asks.
 // WAYMARK_MCP_IDLE is only for tests.
 const idleMilliseconds = Number(process.env.WAYMARK_MCP_IDLE) || 180000;
+// How long a task left over from a closed window waits for its own window to claim it.
+const claimMilliseconds = Math.min(5000, idleMilliseconds);
 const notConnectedText =
   "Waymark in Chrome didn't answer. Ask the user to check that Chrome is open, Waymark is installed, and 'Let AI agents use Waymark' is on in the Waymark side panel's Settings. Then try again.";
 const busyText =
   "Waymark is busy with a task from another agent window. Tell the user, and try again when that task is done.";
+const droppedText =
+  "Waymark's connection dropped, so the task stopped. Call start_task to begin again.";
+const interruptedText =
+  "Waymark's connection was interrupted, and the task is still open. The last step may or may not have run, so call read_page to check before you repeat it.";
 const noTaskText = "This window has no running task. Call start_task first.";
 // How replies that end a task begin; keep in step with src/lib/engine/claude.ts. A missed one only
 // means other windows wait out idleMilliseconds.
@@ -239,11 +247,12 @@ let owner = null;
 let sockets = null;
 let connecting = null;
 let task = null;
+let holdsTask = false;
 let nextId = 0;
 let queue = Promise.resolve();
 
 const server = new Server(
-  { name: "waymark", version: "0.2.0" },
+  { name: "waymark", version: "0.2.1" },
   { capabilities: { tools: {} }, instructions },
 );
 
@@ -277,16 +286,26 @@ async function callWaymark(tool, args) {
     await connect();
   }
 
-  if (sockets) {
-    return runForClient(self, tool, args);
+  if (!sockets && !owner) {
+    return {
+      text: `Waymark couldn't use port ${port}, because another program holds it. Ask the user to close that program, then try again.`,
+      isError: true,
+    };
   }
 
-  return owner
-    ? send(owner, tool, args)
-    : {
-        text: `Waymark couldn't use port ${port}, because another program holds it. Ask the user to close that program, then try again.`,
-        isError: true,
-      };
+  const reply = await (sockets ? runForClient(self, tool, args) : send(owner, tool, args));
+
+  if (endedPattern.test(reply.text)) {
+    holdsTask = false;
+  } else if (tool === "start_task" && !reply.isError) {
+    holdsTask = true;
+  }
+
+  return reply;
+}
+
+function newTask(client) {
+  return { client, calls: 0, lastUsed: Date.now() };
 }
 
 // Only the port's owner runs this, for its own window and for its peers.
@@ -298,7 +317,7 @@ async function runForClient(client, tool, args) {
       return { text: busyText, isError: true };
     }
 
-    task = { client, calls: 0, lastUsed: Date.now() };
+    task = newTask(client);
   } else if (task && !isOwnTask) {
     return { text: noTaskText, isError: true };
   }
@@ -384,14 +403,11 @@ function validImage(image) {
   return { base64: image.base64, mimeType: image.mimeType };
 }
 
-function dropCalls(socket) {
+function dropCalls(socket, text) {
   for (const [id, waiter] of pending) {
     if (waiter.socket === socket) {
       pending.delete(id);
-      waiter.resolve({
-        text: "Waymark's connection dropped, so the task stopped. Call start_task to begin again.",
-        isError: true,
-      });
+      waiter.resolve({ text, isError: true });
     }
   }
 }
@@ -409,12 +425,13 @@ async function findConnection() {
     sockets = await tryListen();
 
     if (sockets) {
+      task = holdsTask ? newTask(self) : null;
       sockets.on("connection", onConnection);
       sockets.on("error", (error) => console.error(`Waymark helper error: ${error.message}`));
       return;
     }
 
-    owner = await openSocket(peerHeader);
+    owner = await openSocket(peerHeader, holdsTask ? { [taskHeader]: "1" } : {});
 
     if (owner) {
       joinOwner(owner);
@@ -462,6 +479,10 @@ function onConnection(socket, request) {
   socket.on("error", () => socket.terminate());
 
   if (request.headers[peerHeader] === "1") {
+    if (request.headers[taskHeader] === "1") {
+      task ??= newTask(socket);
+    }
+
     servePeer(socket);
     return;
   }
@@ -474,13 +495,19 @@ function onConnection(socket, request) {
   extension = socket;
 
   const ping = setInterval(() => socket.send(JSON.stringify({ type: "ping" })), pingMilliseconds);
+  const unclaimed = setTimeout(() => {
+    if (!task) {
+      endTaskInChrome();
+    }
+  }, claimMilliseconds);
 
   socket.on("message", (data) => receive(socket, data.toString()));
   socket.on("close", () => {
     clearInterval(ping);
+    clearTimeout(unclaimed);
     extension = null;
     task = null;
-    dropCalls(socket);
+    dropCalls(socket, droppedText);
   });
 }
 
@@ -503,25 +530,29 @@ function servePeer(socket) {
       task = null;
 
       if (extension) {
-        void callExtension("finish_task", { summary: "Your agent's window closed." });
+        endTaskInChrome();
       }
     }
   });
+}
+
+function endTaskInChrome() {
+  void callExtension("finish_task", { summary: "Your agent's window closed." });
 }
 
 function joinOwner(socket) {
   socket.on("message", (data) => receive(socket, data.toString()));
   socket.on("close", () => {
     owner = null;
-    dropCalls(socket);
+    dropCalls(socket, holdsTask ? interruptedText : droppedText);
     void connect();
   });
 }
 
-function openSocket(header) {
+function openSocket(header, headers = {}) {
   return new Promise((resolve) => {
     const socket = new WebSocket(`ws://127.0.0.1:${port}`, {
-      headers: { [header]: "1" },
+      headers: { [header]: "1", ...headers },
       handshakeTimeout: openTimeoutMilliseconds,
     });
 

@@ -21,6 +21,10 @@ export function typedState(element: Element, text: string): TypedState {
   const typed = normalize(text);
   const shown = normalize(fieldValue(element));
 
+  if (typed !== "" && shown === typed + typed) {
+    return "differs";
+  }
+
   if (typed === "" || shown.includes(typed)) {
     return "matches";
   }

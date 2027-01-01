@@ -91,6 +91,44 @@ test("another window takes over when the one holding the connection closes", asy
   assert.match((await third.call("start_task", { task: "b" })).text, /busy/);
 });
 
+test("a running task carries on when the window holding the connection closes", async () => {
+  const first = await openWindow();
+  const second = await openWindow();
+  const third = await openWindow();
+  const extension = await connectExtension({ act: null });
+
+  await third.call("start_task", { task: "a" });
+
+  const cutOff = third.call("act", { actions: [] });
+
+  await until(() => extension.tools().includes("act"));
+  await first.close();
+  assert.match((await cutOff).text, /task is still open/);
+
+  const next = await connectExtension();
+
+  await delay(idleMilliseconds - 300);
+  assert.match((await third.call("read_page")).text, /^did read_page/);
+  assert.match((await second.call("start_task", { task: "b" })).text, /busy/);
+  assert.deepEqual(next.tools(), ["read_page"]);
+});
+
+test("a task left by the window that closed is ended", async () => {
+  const first = await openWindow();
+
+  await openWindow();
+
+  const extension = await connectExtension();
+
+  await first.call("start_task", { task: "a" });
+  await first.close();
+  await until(() => extension.socket.readyState === WebSocket.CLOSED);
+
+  const next = await connectExtension();
+
+  await until(() => next.tools().includes("finish_task"));
+});
+
 test("the first Chrome copy stays connected and a second one is refused", async () => {
   const window = await openWindow();
   const extension = await connectExtension();
@@ -162,6 +200,11 @@ async function connectExtension(replies = {}) {
     }
 
     calls.push(call.tool);
+
+    // null leaves the call unanswered, like a step cut off midway.
+    if (replies[call.tool] === null) {
+      return;
+    }
 
     const text = replies[call.tool] ?? defaults[call.tool] ?? `did ${call.tool}`;
 
