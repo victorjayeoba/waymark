@@ -1,6 +1,6 @@
 # Waymark privacy policy
 
-Last updated: 9 December 2026
+Last updated: 1 January 2027
 
 Waymark is an open-source Chrome extension made by Victor Jayeoba. It does tasks on websites for you, driven by an AI you choose. This policy explains what it handles and where that goes.
 
@@ -20,6 +20,8 @@ Waymark reads only the tab a task is running in, and only while the task runs.
 **Your AI provider key and settings.** Stored on your device in Chrome's extension storage. The key is sent only to the provider it belongs to.
 
 **Saved routes.** The steps of finished tasks, stored on your device so Waymark can replay them. Values that change between runs, like a search term, are saved as blanks rather than kept.
+
+**Run history.** For each task: the site, when it ran, how long it took, whether it worked, and how much AI it used. Stored on your device and never sent anywhere.
 
 **Saved logins.** If you save a login in Waymark, it is stored on your device and typed only into the sign-in page of its own site. It is never sent to the AI or anywhere else.
 
