@@ -27,7 +27,8 @@ export function createAgentDeps(options: AgentDepsOptions): AgentDeps {
     domain,
     snapshot: () => request({ type: "snapshot", tabId }),
     plan: (input) => planNextStep(settings, input, waitNotice),
-    act: (actions) => request({ type: "run-actions", actions, tabId, keepAttached: true }),
+    act: (actions, acceptDialogs) =>
+      request({ type: "run-actions", actions, tabId, keepAttached: true, acceptDialogs }),
     check: (check) => waitForCheck(() => request({ type: "check", check, tabId })),
     confirm: options.confirm,
     fullAccess: options.fullAccess,

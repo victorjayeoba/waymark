@@ -2,6 +2,7 @@ import { scrollPage, selectOption } from "./act";
 import { elementAt, missing } from "./elements";
 import { deepElementFromPoint, describePoint } from "./locate";
 import { labelOf } from "./page";
+import { keepInTab } from "./same-tab";
 import type { KeyName, PageAction, Point, Result } from "../types";
 
 export async function performSynthetic(action: PageAction): Promise<Result<{ label: string }>> {
@@ -64,6 +65,8 @@ export async function performSynthetic(action: PageAction): Promise<Result<{ lab
 }
 
 function syntheticClick(element: Element, point?: Point) {
+  keepInTab(element);
+
   const rect = element.getBoundingClientRect();
   const init = {
     bubbles: true,

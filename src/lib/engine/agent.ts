@@ -48,7 +48,7 @@ export type AgentDeps = {
   domain: string;
   snapshot: () => Promise<Result<Snapshot>>;
   plan: (input: PlanInput) => Promise<PlanReply>;
-  act: (actions: PageAction[]) => Promise<Result<ActionReport>>;
+  act: (actions: PageAction[], acceptDialogs?: boolean) => Promise<Result<ActionReport>>;
   check: (check: Check) => Promise<Result<CheckResult>>;
   confirm: (request: ConfirmRequest) => Promise<boolean>;
   fullAccess: boolean;

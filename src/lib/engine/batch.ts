@@ -1,8 +1,15 @@
-import type { AgentDeps, RunContext } from "./agent";
+import type { AgentDeps, ConfirmRequest, RunContext } from "./agent";
 import { handOff } from "./handoff";
 import { classifyRisk, confirmDescription, isMoneyStep, needsApproval, riskReason } from "./risk";
 import { toPageAction } from "../memory/route-builder";
-import type { PageAction, PageInfo, PlannedAction, RiskLevel, Snapshot } from "../types";
+import type {
+  ActionStepResult,
+  PageAction,
+  PageInfo,
+  PlannedAction,
+  RiskLevel,
+  Snapshot,
+} from "../types";
 
 type BatchOutcome =
   | { kind: "ok" }
@@ -60,7 +67,7 @@ export async function runBatch(
       return { kind: "declined", description };
     }
 
-    const performed = await perform([action], [risk], context);
+    const performed = await perform([action], [risk], context, true);
 
     if (performed.kind !== "ok") {
       return performed;
@@ -96,6 +103,15 @@ export async function approvalReason(
   return total ? `${reason} The page shows a total of ${total}.` : reason;
 }
 
+// The page's own question ("Delete this?") was answered with Cancel, so the step runs again with OK
+// only if the user agrees.
+export function dialogConfirm(step: ActionStepResult): ConfirmRequest {
+  return {
+    description: `choosing OK when the page asks "${step.dialog}"`,
+    reason: `The page asked this on the step "${step.label}", and Waymark chose Cancel for now.`,
+  };
+}
+
 export function repeatCount(context: RunContext): number {
   const signature = context.turnSteps.join(" | ");
 
@@ -128,9 +144,10 @@ async function perform(
   actions: PlannedAction[],
   risks: RiskLevel[],
   context: RunContext,
+  acceptDialogs = false,
 ): Promise<BatchOutcome> {
   const { deps, history, stats, recorded } = context;
-  const report = await deps.act(actions.map(toPageAction));
+  const report = await deps.act(actions.map(toPageAction), acceptDialogs);
 
   if (!report.ok) {
     history.push(`  Actions failed: ${report.error}`);
@@ -139,7 +156,8 @@ async function perform(
 
   const { steps } = report.data;
   const handedOff = steps.at(-1)?.handoff ? steps.at(-1) : undefined;
-  const performed = handedOff ? steps.slice(0, -1) : steps;
+  const asked = steps.at(-1)?.dialog ? steps.at(-1) : undefined;
+  const performed = handedOff || asked ? steps.slice(0, -1) : steps;
 
   for (const [position, step] of performed.entries()) {
     const id = deps.progress.start(step.label);
@@ -177,6 +195,26 @@ async function perform(
     );
 
     return (await handOff(context, handedOff.handoff)) ? { kind: "handoff" } : { kind: "stopped" };
+  }
+
+  if (asked) {
+    const request = dialogConfirm(asked);
+
+    if (!(await deps.confirm(request))) {
+      return { kind: "declined", description: request.description };
+    }
+
+    const at = performed.length;
+    const accepted = await perform(
+      actions.slice(at, at + 1),
+      risks.slice(at, at + 1),
+      context,
+      true,
+    );
+
+    return accepted.kind === "ok" && at + 1 < actions.length
+      ? perform(actions.slice(at + 1), risks.slice(at + 1), context)
+      : accepted;
   }
 
   return performed.every((step) => step.ok) ? { kind: "ok" } : { kind: "failed" };
