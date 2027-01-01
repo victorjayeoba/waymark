@@ -18,7 +18,7 @@ Most browser agents think from scratch on every run. Waymark treats a finished t
 [![WXT](https://img.shields.io/badge/wxt-0.21-EEECF7?style=flat-square&labelColor=16151F)](https://wxt.dev/)
 [![React](https://img.shields.io/badge/react-19-EEECF7?style=flat-square&labelColor=16151F)](https://react.dev/)
 [![TypeScript](https://img.shields.io/badge/typescript-5.9%20strict-EEECF7?style=flat-square&labelColor=16151F)](https://www.typescriptlang.org/)
-[![Tests](https://img.shields.io/badge/tests-256%20passing-EEECF7?style=flat-square&labelColor=16151F)](#develop)
+[![Tests](https://img.shields.io/badge/tests-263%20passing-EEECF7?style=flat-square&labelColor=16151F)](#develop)
 [![Any agent over MCP](https://img.shields.io/badge/any%20agent-MCP-FD9014?style=flat-square&labelColor=16151F)](#use-it-from-any-ai-agent)
 [![npm](https://img.shields.io/npm/v/waymark-mcp?style=flat-square&labelColor=16151F&color=EEECF7&label=waymark-mcp)](https://www.npmjs.com/package/waymark-mcp)
 
@@ -335,7 +335,7 @@ Set-up takes two steps: add the helper to your agent app, then turn on **Let AI 
 | Page reading    | Content script: element list, labels, rows, calendars, fingerprints                                                                        |
 | Page acting     | `chrome.debugger` input events (attached only while a task runs), synthetic-event fallback                                                 |
 | Storage         | IndexedDB for routes and run logs, `chrome.storage.local` for settings and saved logins                                                    |
-| Tests           | [Vitest](https://vitest.dev/) 5 + happy-dom (256 tests); [Playwright](https://playwright.dev/) 1.65 for real-browser checks                |
+| Tests           | [Vitest](https://vitest.dev/) 5 + happy-dom (263 tests); [Playwright](https://playwright.dev/) 1.65 for real-browser checks                |
 | Agent framework | None. A plain loop, on purpose                                                                                                             |
 
 ---
