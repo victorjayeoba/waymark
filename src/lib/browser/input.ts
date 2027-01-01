@@ -42,6 +42,7 @@ export async function attach(tabId: number): Promise<boolean> {
   try {
     await browser.debugger.attach({ tabId }, protocolVersion);
     attachedTabs.add(tabId);
+    await send(tabId, "Page.enable", {});
     return true;
   } catch {
     return false;
@@ -75,10 +76,20 @@ export async function click(tabId: number, point: Point, beforePress?: () => Pro
     shown.cursor = { x: point.x, y: point.y };
   }
 
-  await send(tabId, "Input.dispatchMouseEvent", { type: "mouseMoved", x: point.x, y: point.y });
+  // A hidden tab answers a mouse move only after 5 seconds unless a press follows it, so the press
+  // doesn't wait for that answer.
+  const moved = send(tabId, "Input.dispatchMouseEvent", {
+    type: "mouseMoved",
+    x: point.x,
+    y: point.y,
+  });
+
   await beforePress?.();
-  await send(tabId, "Input.dispatchMouseEvent", { ...base, type: "mousePressed" });
-  await send(tabId, "Input.dispatchMouseEvent", { ...base, type: "mouseReleased" });
+  await Promise.all([
+    moved,
+    send(tabId, "Input.dispatchMouseEvent", { ...base, type: "mousePressed" }),
+    send(tabId, "Input.dispatchMouseEvent", { ...base, type: "mouseReleased" }),
+  ]);
 }
 
 export async function replaceText(tabId: number, text: string) {
@@ -156,7 +167,6 @@ export async function setFilesThroughPicker(
   browser.debugger.onEvent.addListener(listener);
 
   try {
-    await send(tabId, "Page.enable", {});
     await send(tabId, "Page.setInterceptFileChooserDialog", { enabled: true });
     await open();
 

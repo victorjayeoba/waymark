@@ -1,8 +1,10 @@
+import { delay } from "./wait";
 import type { OverlayState } from "../types";
 
 const minGlideMilliseconds = 200;
 const maxGlideMilliseconds = 600;
 const glideMillisecondsPerPixel = 0.6;
+const glideGraceMilliseconds = 100;
 const glideEasing = "cubic-bezier(0.3, 0, 0.2, 1)";
 const pressMilliseconds = 380;
 const presentMilliseconds = 50;
@@ -145,7 +147,7 @@ async function glide(
 ) {
   place(cursor, to.x, to.y);
 
-  if (reducedMotion() || typeof cursor.animate !== "function") {
+  if (document.hidden || reducedMotion() || typeof cursor.animate !== "function") {
     return;
   }
 
@@ -156,7 +158,10 @@ async function glide(
     transform: `translate(${point.x}px, ${point.y}px)`,
   });
 
-  await cursor.animate([at(from), at(mid), at(to)], { duration, easing: glideEasing }).finished;
+  const glided = cursor.animate([at(from), at(mid), at(to)], { duration, easing: glideEasing });
+
+  // Chrome pauses animations once the tab is hidden, so the click never waits on the glide alone.
+  await Promise.race([glided.finished, delay(duration + glideGraceMilliseconds)]);
 }
 
 export function cursorPosition(): { x: number; y: number } | null {

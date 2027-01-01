@@ -58,6 +58,19 @@ describe("overlay", () => {
     expect(cursorPosition()).toEqual({ x: 120, y: 80 });
   });
 
+  it("doesn't wait for a glide that Chrome paused because the tab was hidden", async () => {
+    Element.prototype.animate = () => ({ finished: new Promise(() => undefined) }) as never;
+    vi.useFakeTimers();
+
+    const moved = moveCursor(120, 80, noop).then(() => "moved");
+
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(await Promise.race([moved, Promise.resolve("stuck")])).toBe("moved");
+
+    vi.useRealTimers();
+    Reflect.deleteProperty(Element.prototype, "animate");
+  });
+
   it("takes longer for longer moves, within limits", () => {
     const origin = { x: 0, y: 0 };
 

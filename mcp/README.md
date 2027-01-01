@@ -16,13 +16,15 @@ Waymark extension in Chrome  →  the tab the task runs in
 
 You need three things:
 
-| What                                    | Where                                                        |
-| --------------------------------------- | ------------------------------------------------------------ |
-| Node.js 20 or newer                     | [nodejs.org](https://nodejs.org) (`node --version` to check) |
-| The Waymark extension, loaded in Chrome | See [Quick start](../README.md#quick-start)                  |
-| This helper, added to your agent app    | Below                                                        |
+| What                                         | Where                                                                                                 |
+| -------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
+| Node.js 20 or newer (not for Claude Desktop) | [nodejs.org](https://nodejs.org) (`node --version` to check)                                          |
+| The Waymark extension, in Chrome             | [Chrome Web Store](https://chromewebstore.google.com/detail/waymark/jiinielbcgdacgfegjjbkggdhoganepk) |
+| This helper, added to your agent app         | Below                                                                                                 |
 
 ## Set up
+
+The quickest way is the page Waymark opens when you install it: pick your app and follow its steps. To see it again, open the Waymark side panel and choose **Connect an AI app**. The steps below do the same by hand.
 
 ### 1. Add the helper to your agent app
 
@@ -32,8 +34,10 @@ There is nothing to download: your agent app runs the helper with `npx -y waymar
 <summary><b>Claude Code</b></summary>
 
 ```bash
-claude mcp add waymark -- npx -y waymark-mcp
+claude mcp add waymark -s user -- npx -y waymark-mcp
 ```
+
+`-s user` adds it for every project. Without it, Waymark only works in the folder you ran this in.
 
 </details>
 
@@ -53,6 +57,24 @@ args = ["-y", "waymark-mcp"]
 ```
 
 The Codex CLI, its IDE extension and the ChatGPT desktop app share this config.
+
+</details>
+
+<details>
+<summary><b>Claude Desktop, without Node.js</b></summary>
+
+Download [waymark.mcpb](https://github.com/victorjayeoba/waymark/releases/latest/download/waymark.mcpb), open it and press **Install**. Claude Desktop runs the helper with its own Node.js. To build the file yourself, run `npm run pack:claude-desktop` in `mcp/`.
+
+</details>
+
+<details>
+<summary><b>Antigravity</b></summary>
+
+```bash
+npx -y add-mcp@2 "npx -y waymark-mcp" --name waymark -a antigravity -g -y
+```
+
+Or add the JSON below to `~/.gemini/config/mcp_config.json`.
 
 </details>
 
@@ -187,14 +209,17 @@ Because Waymark runs in your real Chrome, these often clear on their own. The ag
 
 ## Troubleshooting
 
-| You see                               | Do this                                                                                                                                        |
-| ------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
-| "Waymark isn't connected"             | Turn on **Let AI agents use Waymark** in Settings. Wait up to 30 seconds: Waymark checks for the helper every 30 seconds when it isn't running |
-| Your app doesn't list Waymark's tools | Run `node --version` (20 or newer) and `npx -y waymark-mcp` in a terminal (it should wait silently; press Ctrl+C), then restart the app        |
-| "Waymark couldn't take port 47621"    | Another program holds the port. Close other agent apps using Waymark and start a new chat                                                      |
-| `look` fails                          | The task's tab must be the one showing in its window                                                                                           |
+| You see                               | Do this                                                                                                                                 |
+| ------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| "Waymark in Chrome didn't answer"     | Check that Chrome is open, Waymark is installed, and **Let AI agents use Waymark** is on in Settings                                    |
+| "Waymark is busy"                     | Another agent window is running a task. Wait for it to finish, or close that window. A task left alone for 3 minutes frees up by itself |
+| It works in the wrong Chrome profile  | Turn **Let AI agents use Waymark** off in the other profiles. The first one to connect is used                                          |
+| Your app doesn't list Waymark's tools | Run `node --version` (20 or newer) and `npx -y waymark-mcp` in a terminal (it should wait silently; press Ctrl+C), then restart the app |
+| "Waymark couldn't use port 47621"     | Another program holds the port. Close it and try again                                                                                  |
+| `look` fails                          | The task's tab must be the one showing in its window                                                                                    |
 
 ## Limits
 
-- One agent app drives Waymark at a time. Start a task from another app or window and it **takes over** the connection: Waymark reconnects to the newest one. Use whichever you like, just not two at once.
+- Any number of agent apps and windows can stay open and share Waymark, but it runs one task at a time.
+- The first window you opened holds the connection. If you close it, another one takes over within a few seconds, and a task running at that moment has to be started again.
 - `look` only works while the task's tab is the one showing in its window.

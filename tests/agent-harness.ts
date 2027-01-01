@@ -79,6 +79,7 @@ type HarnessOptions = {
   snapshotFails?: boolean;
   pageAfterActs?: Snapshot;
   total?: string;
+  dialogOn?: { index: number; message: string };
 };
 
 type FakePopup = {
@@ -149,7 +150,7 @@ export function harness(replies: PlanReply[], options: HarnessOptions = {}): Har
       planInputs.push({ ...input, history: [...input.history] });
       return replies.shift() ?? plan({ status: "stuck", summary: "out of replies" });
     },
-    act: async (actions) => {
+    act: async (actions, acceptDialogs) => {
       acted.push(actions);
 
       const steps = actions.map((action): ActionStepResult => {
@@ -159,6 +160,12 @@ export function harness(replies: PlanReply[], options: HarnessOptions = {}): Har
 
         if (popupOpen && closesPopup(action)) {
           popupOpen = false;
+        }
+
+        if (options.dialogOn && "index" in action && action.index === options.dialogOn.index) {
+          const dialog = acceptDialogs ? undefined : options.dialogOn.message;
+
+          return { label: `did ${action.kind}`, ok: !dialog, via: "debugger", dialog };
         }
 
         if (handoff) {
@@ -175,7 +182,7 @@ export function harness(replies: PlanReply[], options: HarnessOptions = {}): Har
           blocked: blocked ? true : undefined,
         };
       });
-      const refused = steps.findIndex((step) => step.handoff);
+      const refused = steps.findIndex((step) => step.handoff || step.dialog);
       const report: ActionReport = { steps: refused === -1 ? steps : steps.slice(0, refused + 1) };
 
       acts += 1;

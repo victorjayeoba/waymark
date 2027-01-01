@@ -16,7 +16,7 @@ export async function handlePageRequest(request: PanelRequest): Promise<Result<u
     if (request.type === "run-actions") {
       return {
         ok: true,
-        data: await runActions(tabId, request.actions, request.keepAttached ?? false),
+        data: await runActions(tabId, request.actions, request),
       };
     }
 

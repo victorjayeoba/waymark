@@ -2,7 +2,7 @@ import type { AgentDeps, RunContext } from "./agent";
 import { askForStepChoices, askForTypedValues } from "./ask";
 import { handOff } from "./handoff";
 import { clearBlocker } from "./popups";
-import { approvalReason } from "./batch";
+import { approvalReason, dialogConfirm } from "./batch";
 import { classifyRisk, confirmDescription, needsApproval } from "./risk";
 import { fillCheck, fillStep, isStartPage, repairedStep } from "../memory/route-builder";
 import { delay } from "../dom/wait";
@@ -250,7 +250,9 @@ async function replayStep(
 
   const risk = strongestRisk(step.risk, classifyRisk(action, target?.line, undefined));
 
-  if (needsApproval(action, target?.line, risk, deps.fullAccess)) {
+  const needsOk = needsApproval(action, target?.line, risk, deps.fullAccess);
+
+  if (needsOk) {
     const description = confirmDescription(action, target?.line);
     const reason = await approvalReason(deps, action, target?.line);
     const approved = await deps.confirm({ description, reason });
@@ -260,8 +262,19 @@ async function replayStep(
     }
   }
 
-  const report = await actClearingPopups(context, route, action);
-  const result = report.ok ? report.data.steps[0] : undefined;
+  let report = await actClearingPopups(context, route, action, needsOk);
+  let result = report.ok ? report.data.steps[0] : undefined;
+
+  if (result?.dialog) {
+    const request = dialogConfirm(result);
+
+    if (!(await deps.confirm(request))) {
+      return { kind: "declined", description: request.description };
+    }
+
+    report = await actClearingPopups(context, route, action, true);
+    result = report.ok ? report.data.steps[0] : undefined;
+  }
 
   // Privacy: the user did this step themselves, so it is left out of the route that gets saved.
   if (result?.handoff) {
@@ -330,8 +343,9 @@ async function actClearingPopups(
   context: RunContext,
   route: Route,
   action: PageAction,
+  acceptDialogs: boolean,
 ): Promise<Result<ActionReport>> {
-  let report = await context.deps.act([action]);
+  let report = await context.deps.act([action], acceptDialogs);
 
   if (!("index" in action)) {
     return report;
@@ -339,7 +353,7 @@ async function actClearingPopups(
 
   for (let attempt = 0; attempt < maxCloseAttempts && isBlocked(report); attempt += 1) {
     await clearBlocker(context, route, action.index);
-    report = await context.deps.act([action]);
+    report = await context.deps.act([action], acceptDialogs);
 
     if (!isBlocked(report)) {
       context.stats.closedPopups += 1;

@@ -456,6 +456,7 @@ export type RunActionsRequest = TabTarget & {
   type: "run-actions";
   actions: PageAction[];
   keepAttached?: boolean;
+  acceptDialogs?: boolean;
 };
 
 export type ReleaseRequest = TabTarget & {
@@ -511,6 +512,7 @@ export type ActionStepResult = {
   blocked?: boolean;
   handoff?: Exclude<HandoffKind, "captcha" | "fill">;
   secret?: SecretKind;
+  dialog?: string;
 };
 
 export type ActionReport = {

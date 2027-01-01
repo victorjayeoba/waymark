@@ -18,7 +18,8 @@ import {
 } from "@/lib/dom/fields";
 import { fileTarget, filesSet } from "@/lib/dom/files";
 import { withSecret } from "@/lib/dom/handoff";
-import { closeControlFor, inspectPoint, locate } from "@/lib/dom/locate";
+import { closeControlFor, deepElementFromPoint, inspectPoint, locate } from "@/lib/dom/locate";
+import { keepInTab } from "@/lib/dom/same-tab";
 import { performSynthetic } from "@/lib/dom/synthetic";
 import { waitForSettle } from "@/lib/dom/wait";
 import { claudeStopMessage, isContentRequest, overlayRestoreMessage } from "@/lib/messages";
@@ -168,6 +169,7 @@ async function handle(request: ContentRequest): Promise<unknown> {
 
   if (request.type === "cursor") {
     await moveCursor(request.x, request.y, stopTask);
+    keepInTab(deepElementFromPoint(request.x, request.y));
     return null;
   }
 

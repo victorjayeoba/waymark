@@ -1,5 +1,6 @@
 import { Check, Unplug } from "lucide-react";
 import { claudeAccessItem } from "@/lib/ai/settings";
+import { openWelcome } from "@/lib/browser/welcome";
 import type { ClaudeLinkStatus } from "@/lib/types";
 
 type ClaudeAccessProps = {
@@ -40,6 +41,11 @@ export function ClaudeAccess({ status }: ClaudeAccessProps) {
           Waymark helper added.
         </p>
       ) : null}
+      {status === "connected" ? null : (
+        <button type="button" className="secondary-button" onClick={openWelcome}>
+          Connect an AI app
+        </button>
+      )}
     </section>
   );
 }

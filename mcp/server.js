@@ -8,19 +8,34 @@ import { isAbsolute, resolve } from "node:path";
 import { WebSocket, WebSocketServer } from "ws";
 
 // Waymark's background worker connects here; keep the default in step with helperUrl in
-// src/hooks/useClaudeLink.ts. WAYMARK_MCP_PORT is only for tests and running two helpers.
+// src/lib/browser/claude-link.ts. WAYMARK_MCP_PORT is only for tests.
 const port = Number(process.env.WAYMARK_MCP_PORT) || 47621;
 const progressMilliseconds = 15000;
 const maxMessageBytes = 1024 * 1024;
-// Newest window wins: a new helper asks the one that owns the port to step down, then binds it.
+// Every agent window starts a helper, but only one can own the port. The rest join it as peers and
+// send their calls through it.
+const peerHeader = "x-waymark-peer";
+// Helpers from 0.1.0 can't share, so they are asked to step down instead.
 const takeoverHeader = "x-waymark-takeover";
-const maxBindAttempts = 5;
-const takeoverTimeoutMilliseconds = 1000;
-const takeoverWaitMilliseconds = 400;
+const maxConnectAttempts = 8;
+const openTimeoutMilliseconds = 1000;
+const retryMilliseconds = 400;
 // Chrome lets an extension's background worker sleep after 30 idle seconds; a message keeps it awake.
 const pingMilliseconds = 20000;
+// Waymark looks for the helper every 30 seconds, so a call waits long enough to be found.
+const extensionWaitMilliseconds = 35000;
+// A window that goes quiet for this long loses its task to the next one that asks.
+// WAYMARK_MCP_IDLE is only for tests.
+const idleMilliseconds = Number(process.env.WAYMARK_MCP_IDLE) || 180000;
 const notConnectedText =
-  "Waymark isn't connected. Ask the user to turn on 'Let AI agents use Waymark' in the Waymark side panel's Settings in Chrome, then try again within 30 seconds.";
+  "Waymark in Chrome didn't answer. Ask the user to check that Chrome is open, Waymark is installed, and 'Let AI agents use Waymark' is on in the Waymark side panel's Settings. Then try again.";
+const busyText =
+  "Waymark is busy with a task from another agent window. Tell the user, and try again when that task is done.";
+const noTaskText = "This window has no running task. Call start_task first.";
+// How replies that end a task begin; keep in step with src/lib/engine/claude.ts. A missed one only
+// means other windows wait out idleMilliseconds.
+const endedPattern =
+  /^(Verified on the page|Ended the task|Done\. Waymark replayed|The user (stopped|said no)|This task has ended)/;
 
 const instructions = `Waymark does tasks on websites in the user's own Chrome browser. Each task runs in its own tab, in a Chrome tab group that shows its status.
 For each task: call start_task, then replay_route when a saved route fits. Otherwise read the page, act on it until the task is done, and call finish_task with a check, so Waymark saves the route for next time.
@@ -218,15 +233,17 @@ Rules:
 ];
 
 const pending = new Map();
+const self = {};
 let extension = null;
-let listenError = null;
+let owner = null;
+let sockets = null;
+let connecting = null;
+let task = null;
 let nextId = 0;
 let queue = Promise.resolve();
 
-let sockets = null;
-
 const server = new Server(
-  { name: "waymark", version: "0.1.0" },
+  { name: "waymark", version: "0.2.0" },
   { capabilities: { tools: {} }, instructions },
 );
 
@@ -245,29 +262,87 @@ server.setRequestHandler(CallToolRequestSchema, async (request, extra) => {
     return toolResult({ text: problem, isError: true });
   }
 
-  // Waymark runs one step at a time, so calls wait their turn.
-  const result = queue.then(() => withProgress(request, extra, () => callWaymark(name, args)));
-
-  queue = result.catch(() => undefined);
-
-  return toolResult(await result);
+  return toolResult(await withProgress(request, extra, () => callWaymark(name, args)));
 });
 
 process.stdin.on("end", () => {
-  extension?.close();
-  sockets?.close();
   process.exit(0);
 });
 
-void acquirePort();
+void connect();
 await server.connect(new StdioServerTransport());
 
-function callWaymark(tool, args) {
-  if (!extension) {
-    return Promise.resolve({ text: listenError ?? notConnectedText, isError: true });
+async function callWaymark(tool, args) {
+  if (!sockets && !owner) {
+    await connect();
   }
 
-  const socket = extension;
+  if (sockets) {
+    return runForClient(self, tool, args);
+  }
+
+  return owner
+    ? send(owner, tool, args)
+    : {
+        text: `Waymark couldn't use port ${port}, because another program holds it. Ask the user to close that program, then try again.`,
+        isError: true,
+      };
+}
+
+// Only the port's owner runs this, for its own window and for its peers.
+async function runForClient(client, tool, args) {
+  const isOwnTask = task?.client === client;
+
+  if (tool === "start_task" && !isOwnTask) {
+    if (task && (task.calls > 0 || Date.now() - task.lastUsed < idleMilliseconds)) {
+      return { text: busyText, isError: true };
+    }
+
+    task = { client, calls: 0, lastUsed: Date.now() };
+  } else if (task && !isOwnTask) {
+    return { text: noTaskText, isError: true };
+  }
+
+  const current = task;
+
+  if (current) {
+    current.calls += 1;
+  }
+
+  const reply = await callExtension(tool, args);
+
+  if (current) {
+    current.calls -= 1;
+    current.lastUsed = Date.now();
+
+    const neverStarted = tool === "start_task" && !isOwnTask && reply.isError;
+
+    if (task === current && (neverStarted || endedPattern.test(reply.text))) {
+      task = null;
+    }
+  }
+
+  return reply;
+}
+
+// Waymark runs one step at a time, so calls wait their turn.
+function callExtension(tool, args) {
+  const result = queue.then(async () => {
+    const deadline = Date.now() + extensionWaitMilliseconds;
+
+    while (!extension && Date.now() < deadline) {
+      await delay(retryMilliseconds);
+    }
+
+    return extension ? send(extension, tool, args) : { text: notConnectedText, isError: true };
+  });
+
+  queue = result.catch(() => undefined);
+
+  return result;
+}
+
+function send(socket, tool, args) {
   const id = String((nextId += 1));
 
   return new Promise((resolve) => {
@@ -277,14 +352,7 @@ function callWaymark(tool, args) {
 }
 
 function receive(socket, text) {
-  let message;
-
-  try {
-    message = JSON.parse(text);
-  } catch {
-    return;
-  }
-
+  const message = parseMessage(text);
   const waiter = pending.get(message?.id);
 
   if (message?.type !== "reply" || !waiter || waiter.socket !== socket) {
@@ -300,6 +368,14 @@ function receive(socket, text) {
   });
 }
 
+function parseMessage(text) {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return null;
+  }
+}
+
 function validImage(image) {
   if (!image || typeof image.base64 !== "string" || typeof image.mimeType !== "string") {
     return undefined;
@@ -308,37 +384,48 @@ function validImage(image) {
   return { base64: image.base64, mimeType: image.mimeType };
 }
 
-function dropSocket(socket) {
-  if (extension === socket) {
-    extension = null;
-  }
-
+function dropCalls(socket) {
   for (const [id, waiter] of pending) {
     if (waiter.socket === socket) {
       pending.delete(id);
-      waiter.resolve({ text: "Waymark disconnected, so the task stopped.", isError: true });
+      waiter.resolve({
+        text: "Waymark's connection dropped, so the task stopped. Call start_task to begin again.",
+        isError: true,
+      });
     }
   }
 }
 
-async function acquirePort() {
-  for (let attempt = 1; attempt <= maxBindAttempts; attempt += 1) {
-    const bound = await tryListen();
+function connect() {
+  connecting ??= findConnection().finally(() => {
+    connecting = null;
+  });
 
-    if (bound) {
-      sockets = bound;
-      bound.on("connection", onConnection);
-      bound.on("error", (error) => console.error(`Waymark helper socket error: ${error.message}`));
-      listenError = null;
+  return connecting;
+}
+
+async function findConnection() {
+  for (let attempt = 1; attempt <= maxConnectAttempts; attempt += 1) {
+    sockets = await tryListen();
+
+    if (sockets) {
+      sockets.on("connection", onConnection);
+      sockets.on("error", (error) => console.error(`Waymark helper error: ${error.message}`));
       return;
     }
 
-    await requestTakeover();
-    await delay(takeoverWaitMilliseconds);
+    owner = await openSocket(peerHeader);
+
+    if (owner) {
+      joinOwner(owner);
+      return;
+    }
+
+    (await openSocket(takeoverHeader))?.close();
+    await delay(retryMilliseconds);
   }
 
-  listenError = `Waymark couldn't take port ${port}. Close other agent apps using Waymark, then start a new chat.`;
-  console.error(listenError);
+  console.error(`Waymark couldn't use port ${port}.`);
 }
 
 function tryListen() {
@@ -347,11 +434,7 @@ function tryListen() {
       host: "127.0.0.1",
       port,
       maxPayload: maxMessageBytes,
-      // A website can set neither a chrome-extension Origin nor a custom WebSocket header, so only
-      // the extension or a sibling helper (never a web page) can connect here.
-      verifyClient: ({ origin, req }) =>
-        (typeof origin === "string" && origin.startsWith("chrome-extension://")) ||
-        req.headers[takeoverHeader] === "1",
+      verifyClient,
     });
 
     server.once("error", () => {
@@ -362,15 +445,32 @@ function tryListen() {
   });
 }
 
+// A website can set neither a chrome-extension Origin nor a custom WebSocket header, so only the
+// extension or a sibling helper (never a web page) can connect here.
+function verifyClient({ origin, req }, done) {
+  if (req.headers[peerHeader] === "1") {
+    done(true);
+  } else if (!origin?.startsWith("chrome-extension://")) {
+    done(false, 401);
+  } else {
+    // Two copies of Waymark (say, in two Chrome profiles) would keep cutting each other off.
+    done(!extension, 409);
+  }
+}
+
 function onConnection(socket, request) {
-  if (request.headers[takeoverHeader] === "1") {
-    // A newer agent app is taking over, so release the port and let it bind.
-    socket.close();
-    stepDown();
+  socket.on("error", () => socket.terminate());
+
+  if (request.headers[peerHeader] === "1") {
+    servePeer(socket);
     return;
   }
 
-  extension?.close();
+  if (extension) {
+    socket.close();
+    return;
+  }
+
   extension = socket;
 
   const ping = setInterval(() => socket.send(JSON.stringify({ type: "ping" })), pingMilliseconds);
@@ -378,39 +478,56 @@ function onConnection(socket, request) {
   socket.on("message", (data) => receive(socket, data.toString()));
   socket.on("close", () => {
     clearInterval(ping);
-    dropSocket(socket);
+    extension = null;
+    task = null;
+    dropCalls(socket);
   });
 }
 
-function requestTakeover() {
-  return new Promise((resolve) => {
-    let done = false;
-    const finish = () => {
-      if (!done) {
-        done = true;
-        resolve();
+function servePeer(socket) {
+  socket.on("message", async (data) => {
+    const message = parseMessage(data.toString());
+
+    if (message?.type !== "call") {
+      return;
+    }
+
+    const reply = await runForClient(socket, message.tool, message.args);
+
+    if (socket.readyState === WebSocket.OPEN) {
+      socket.send(JSON.stringify({ type: "reply", id: message.id, ...reply }));
+    }
+  });
+  socket.on("close", () => {
+    if (task?.client === socket) {
+      task = null;
+
+      if (extension) {
+        void callExtension("finish_task", { summary: "Your agent's window closed." });
       }
-    };
-    const client = new WebSocket(`ws://127.0.0.1:${port}`, { headers: { [takeoverHeader]: "1" } });
-
-    client.on("open", () => {
-      client.close();
-      finish();
-    });
-    client.on("error", finish);
-    setTimeout(finish, takeoverTimeoutMilliseconds);
+    }
   });
 }
 
-function stepDown() {
-  for (const waiter of pending.values()) {
-    waiter.resolve({ text: "Waymark moved to a newer agent app or window.", isError: true });
-  }
+function joinOwner(socket) {
+  socket.on("message", (data) => receive(socket, data.toString()));
+  socket.on("close", () => {
+    owner = null;
+    dropCalls(socket);
+    void connect();
+  });
+}
 
-  pending.clear();
-  extension?.close();
-  sockets?.close();
-  process.exit(0);
+function openSocket(header) {
+  return new Promise((resolve) => {
+    const socket = new WebSocket(`ws://127.0.0.1:${port}`, {
+      headers: { [header]: "1" },
+      handshakeTimeout: openTimeoutMilliseconds,
+    });
+
+    socket.on("open", () => resolve(socket));
+    socket.on("error", () => resolve(null));
+  });
 }
 
 // The browser reads upload files from disk itself, so the paths must be full and the files real

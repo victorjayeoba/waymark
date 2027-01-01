@@ -1,4 +1,5 @@
 import { browser } from "#imports";
+import { dialogSeen, stopWatchingDialogs, watchDialogs } from "./dialogs";
 import {
   attach,
   click,
@@ -61,7 +62,7 @@ const differsNote =
 export async function runActions(
   tabId: number,
   actions: PageAction[],
-  keepAttached: boolean,
+  options: { keepAttached?: boolean; acceptDialogs?: boolean } = {},
 ): Promise<ActionReport> {
   const steps: ActionStepResult[] = [];
   let useDebugger = await attach(tabId);
@@ -69,6 +70,8 @@ export async function runActions(
 
   try {
     for (const action of actions) {
+      watchDialogs(tabId, options.acceptDialogs ?? false);
+
       const urlBefore = (await browser.tabs.get(tabId)).url;
       let step = await runAction(tabId, action, useDebugger);
 
@@ -78,25 +81,49 @@ export async function runActions(
         step = await runAction(tabId, action, false);
       }
 
+      if (step.ok && step.fingerprint?.tag === "a" && !dialogSeen(tabId)) {
+        await waitForNavigationStart(tabId, urlBefore);
+      }
+
+      if (step.ok) {
+        await settle(tabId);
+      }
+
+      step = withDialog(step, tabId);
       steps.push(step);
 
       if (!step.ok) {
         break;
       }
-
-      if (step.fingerprint?.tag === "a") {
-        await waitForNavigationStart(tabId, urlBefore);
-      }
-
-      await settle(tabId);
     }
   } finally {
-    if (!keepAttached) {
+    stopWatchingDialogs(tabId);
+
+    if (!options.keepAttached) {
       await detach(tabId);
     }
   }
 
   return { steps, notice };
+}
+
+function withDialog(step: ActionStepResult, tabId: number): ActionStepResult {
+  const dialog = dialogSeen(tabId);
+
+  if (!dialog) {
+    return step;
+  }
+
+  if (!dialog.refused) {
+    return { ...step, label: `${step.label} (the page said: "${dialog.message}")` };
+  }
+
+  return {
+    ...step,
+    ok: false,
+    error: `The page asked "${dialog.message}" and Waymark chose Cancel.`,
+    dialog: dialog.message,
+  };
 }
 
 async function runAction(

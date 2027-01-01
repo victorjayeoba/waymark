@@ -1,5 +1,6 @@
-import { KeyRound, type LucideIcon, Route, ScanText, Search } from "lucide-react";
+import { KeyRound, type LucideIcon, Plug, Route, ScanText, Search } from "lucide-react";
 import markUrl from "~~/brand/svg/waymark-mark.svg";
+import { openWelcome } from "@/lib/browser/welcome";
 
 export type EmptyStateProps = {
   needsSetup: boolean;
@@ -26,7 +27,10 @@ export function EmptyState({
   onOpenSettings,
 }: EmptyStateProps) {
   const setup: Starter[] = needsSetup
-    ? [{ label: "Set up AI", icon: KeyRound, onSelect: onOpenSettings, accent: true }]
+    ? [
+        { label: "Connect an AI app", icon: Plug, onSelect: openWelcome, accent: true },
+        { label: "Use an API key", icon: KeyRound, onSelect: onOpenSettings },
+      ]
     : [];
   const starters: Starter[] = [
     ...setup,

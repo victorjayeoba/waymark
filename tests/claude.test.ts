@@ -58,6 +58,26 @@ describe("a task Claude drives", () => {
     expect("paused" in toClaudeReply(reply)).toBe(false);
   });
 
+  it("asks before choosing OK in the page's own popup, then runs the rest of the batch", async () => {
+    const dialogOn = { index: 2, message: "Delete this?" };
+    const { deps, acted } = harness([], { dialogOn });
+    const { session } = await startSession("Remove it", deps);
+    const actions = [
+      { do: "click", el: 2, risk: "safe" },
+      { do: "click", el: 1, risk: "safe" },
+    ];
+    const held = await callSession(session, "act", { actions });
+
+    expect(held.paused).toBe(true);
+    expect(held.text).toContain('choosing OK when the page asks "Delete this?"');
+    expect(acted).toHaveLength(1);
+
+    const reply = await callSession(session, "act", { actions, confirmed: true });
+
+    expect(reply.paused).toBeUndefined();
+    expect(acted.slice(2)).toEqual([[{ kind: "click", index: 2 }], [{ kind: "click", index: 1 }]]);
+  });
+
   it("runs a non-money consequential step without asking anyone", async () => {
     const { deps, acted } = harness([]);
     const { session } = await startSession("Add to cart", deps);
